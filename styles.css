@@ -1,0 +1,148 @@
+/* Ripple Rogue — page shell. The game itself is drawn on the canvas. */
+
+@font-face {
+  font-family: 'Shippori Mincho';
+  src: url('https://fonts.gstatic.com/s/shipporimincho/v17/VdGDAZweH5EbgHY6YExcZfDoj0B4L9aW45sP.woff2') format('woff2'),
+       url('assets/shippori-500.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2122, U+2212;
+}
+
+@font-face {
+  font-family: 'Shippori Mincho';
+  src: url('https://fonts.gstatic.com/s/shipporimincho/v17/VdGDAZweH5EbgHY6YExcZfDoj0B4Z9CW45sP.woff2') format('woff2'),
+       url('assets/shippori-700.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2122, U+2212;
+}
+
+:root {
+  color-scheme: dark;
+  --ink: #0e1017;
+  --paper: #ede4d1;
+  --vermilion: #c74b2c;
+  --night: #070a11;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--night);
+}
+
+body {
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: var(--paper);
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  background: #070a11;
+}
+
+#lake {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  outline: none;
+  cursor: crosshair;
+}
+
+#boot {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 22px;
+  background: #070a11;
+  transition: opacity 900ms ease, visibility 900ms;
+}
+
+#boot.gone {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+#boot p {
+  margin: 0;
+  font-family: 'Shippori Mincho', Georgia, serif;
+  font-size: 11px;
+  letter-spacing: 0.42em;
+  text-transform: lowercase;
+  color: rgba(237, 228, 209, 0.48);
+}
+
+.boot-mark {
+  width: 76px;
+  height: 76px;
+  display: grid;
+  place-items: center;
+}
+
+.enso {
+  display: block;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(237, 228, 209, 0.82);
+  border-right-color: rgba(199, 75, 44, 0.9);
+  border-bottom-color: rgba(237, 228, 209, 0.08);
+  transform: rotate(-24deg);
+  animation: enso-breathe 2.8s ease-in-out infinite;
+}
+
+@keyframes enso-breathe {
+  0%,
+  100% {
+    transform: rotate(-24deg) scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: rotate(-18deg) scale(1.035);
+    opacity: 1;
+  }
+}
+
+.noscript {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  margin: 0;
+  padding: 32px;
+  text-align: center;
+  font-family: 'Shippori Mincho', Georgia, serif;
+  background: #070a11;
+  color: var(--paper);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .enso {
+    animation: none;
+  }
+  #boot {
+    transition: opacity 400ms ease;
+  }
+}
