@@ -11,7 +11,6 @@ import {
   setFont,
   brushStroke,
   inkBarPath,
-  fibreTile,
   blobPoints,
   traceSmooth,
   drawSplat,
@@ -112,7 +111,6 @@ export class Hub {
     this.pressed = null;
     this.hover = null;
     this.modal = null;
-    this.inkTile = fibreTile('light', 512, 31);
     this.toast = null;
     this.enterT = 0;
   }
@@ -200,6 +198,17 @@ export class Hub {
       w: musW,
       h: footH,
       on: musicOn,
+    });
+    const calmOn = !!this.save.calm;
+    foot.push({
+      id: 'calm',
+      action: 'calm',
+      label: calmOn ? 'calm mode on' : 'calm mode off',
+      x: content.x,
+      y: audioY,
+      w: 100 * S,
+      h: footH,
+      on: calmOn,
     });
     for (const f of foot) hots.push(f);
 
@@ -407,6 +416,11 @@ export class Hub {
       this.audio.setEnabled({ music: this.save.music, sfx: this.save.sfx });
       return null;
     }
+    if (hit.action === 'calm') {
+      if (this.app.setCalm) this.app.setCalm(!this.save.calm);
+      writeSave(this.save);
+      return null;
+    }
     if (hit.action === 'close') {
       this.modal = null;
       return null;
@@ -601,7 +615,7 @@ export class Hub {
     ctx.beginPath();
     ctx.ellipse(px + 6 * S, py + 9 * S, 30 * S, 9 * S, 0.1, 0, TAU);
     ctx.fill();
-    traceSmooth(ctx, blobPoints(px, py, 20 * S, 4.2, this.t * 0.1, { wobble: 0.12, points: 14, squash: 0.8 }), true);
+    traceSmooth(ctx, blobPoints(px, py, 20 * S, 4.2, this.app.calm ? 0 : this.t * 0.1, { wobble: 0.12, points: 14, squash: 0.8 }), true);
     ctx.fillStyle = '#15171C';
     ctx.fill();
     ctx.strokeStyle = 'rgba(210, 200, 176, 0.2)';
@@ -632,13 +646,7 @@ export class Hub {
     ctx.fillStyle = g;
     ctx.fillRect(paper.x, paper.y, paper.w, paper.h);
 
-    if (!this.paperPattern) this.paperPattern = ctx.createPattern(this.inkTile, 'repeat');
-    if (this.paperPattern) {
-      ctx.globalAlpha = 0.55;
-      ctx.fillStyle = this.paperPattern;
-      ctx.fillRect(paper.x, paper.y, paper.w, paper.h);
-      ctx.globalAlpha = 1;
-    }
+    // No grain on the scroll itself: this is where the player reads.
 
     // persistent stains: faint watercolour blooms, never sharp stars
     for (const s of this.save.stains) {
@@ -732,7 +740,7 @@ export class Hub {
     const S = app.S;
     const { paper, content, button, titleSize } = this.layout;
     const ink = INK;
-    const appear = easeOutCubic(clamp(this.enterT / 0.7, 0, 1));
+    const appear = this.app.calm ? 1 : easeOutCubic(clamp(this.enterT / 0.7, 0, 1));
 
     ctx.save();
     ctx.globalAlpha = appear;
@@ -899,9 +907,11 @@ export class Hub {
         ctx.lineTo(h.x + 4 * S + (h.id === 'shop' ? 44 : 42) * S, h.y + h.h * 0.74 + 1);
         ctx.stroke();
       } else {
+        setFont(ctx, 10 * S, 500, 'sans', 0.3 * S);
+        const dotX = h.x + 4 * S + ctx.measureText(h.label).width + 6 * S;
         ctx.fillStyle = h.on ? 'rgba(199, 75, 44, 0.8)' : 'rgba(23, 26, 32, 0.18)';
         ctx.beginPath();
-        ctx.arc(h.x + 4 * S + (h.id === 'music' ? 24 : 20) * S, h.y + h.h * 0.36, 2.2 * S, 0, TAU);
+        ctx.arc(dotX, h.y + h.h * 0.36, 2.2 * S, 0, TAU);
         ctx.fill();
       }
     }
@@ -939,7 +949,7 @@ export class Hub {
     // a stone, mid-skip
     ctx.globalAlpha = appear * 0.2;
     ctx.fillStyle = INK;
-    traceSmooth(ctx, blobPoints(cx - size * 0.36, cy - size * 0.22, 4.2 * S, 3.2, this.t * 0.2, { wobble: 0.14, points: 10 }), true);
+    traceSmooth(ctx, blobPoints(cx - size * 0.36, cy - size * 0.22, 4.2 * S, 3.2, this.app.calm ? 0 : this.t * 0.2, { wobble: 0.14, points: 10 }), true);
     ctx.fill();
     ctx.globalAlpha = appear * 0.13;
     for (let i = 0; i < 7; i++) {
@@ -981,13 +991,6 @@ export class Hub {
     g.addColorStop(1, '#E1D3B7');
     ctx.fillStyle = g;
     ctx.fillRect(m.sheet.x, m.sheet.y, m.sheet.w, m.sheet.h);
-    if (!this.paperPattern) this.paperPattern = ctx.createPattern(this.inkTile, 'repeat');
-    if (this.paperPattern) {
-      ctx.globalAlpha = 0.4;
-      ctx.fillStyle = this.paperPattern;
-      ctx.fillRect(m.sheet.x, m.sheet.y, m.sheet.w, m.sheet.h);
-      ctx.globalAlpha = 1;
-    }
     ctx.restore();
 
     if (modal.detail) {
@@ -1085,6 +1088,7 @@ export class Hub {
 
   drawRow(ctx, row, x, y, w, h) {
     const S = this.app.S;
+    const bt = this.app.calm ? 0 : this.t;
     const hovered = this.hover === 'row-' + row.kind + '-' + row.id;
     const pressed = this.pressed && this.pressed.id === 'row-' + row.kind + '-' + row.id;
     if (hovered || pressed) {
@@ -1105,7 +1109,7 @@ export class Hub {
     if (row.kind === 'page') {
       if (row.owned) {
         ctx.fillStyle = 'rgba(23,26,32,0.8)';
-        traceSmooth(ctx, blobPoints(ix, iy, 8 * S, 3.4, this.t * 0.6, { wobble: 0.16, points: 10 }), true);
+        traceSmooth(ctx, blobPoints(ix, iy, 8 * S, 3.4, bt * 0.6, { wobble: 0.16, points: 10 }), true);
         ctx.fill();
       } else {
         ctx.strokeStyle = 'rgba(23,26,32,0.28)';
@@ -1133,7 +1137,7 @@ export class Hub {
         ember: ['#6B3223', 'rgba(213, 131, 96, 0.65)'],
         moon: ['#4A463A', 'rgba(226, 216, 184, 0.7)'],
       }[row.id] || ['#171A20', 'rgba(214, 202, 178, 0.55)'];
-      traceSmooth(ctx, blobPoints(ix, iy, 9 * S, 2.2, this.t * 0.2, { wobble: 0.1, points: 10 }), true);
+      traceSmooth(ctx, blobPoints(ix, iy, 9 * S, 2.2, bt * 0.2, { wobble: 0.1, points: 10 }), true);
       ctx.fillStyle = coreTint[0];
       ctx.fill();
       ctx.strokeStyle = coreTint[1];
@@ -1304,7 +1308,7 @@ export class Hub {
 
   drawCreature(ctx, id, x, y, size) {
     const S = this.app.S;
-    const t = this.t;
+    const t = this.app.calm ? 0 : this.t;
     ctx.save();
     const ink = 'rgba(20, 23, 30, 0.9)';
     if (id === 'leviathan') {
