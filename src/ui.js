@@ -14,7 +14,6 @@ import {
   easeOutCubic,
   drawSplat,
   formatInt,
-  fibreTile,
 } from './util.js';
 import { CATS, drawSigil, upgradeById } from './upgrades.js';
 
@@ -36,17 +35,6 @@ function paperSheet(ctx, x, y, w, h, S) {
   ctx.fillStyle = g;
   roundRect(ctx, x, y, w, h, 3 * S);
   ctx.fill();
-  ctx.save();
-  roundRect(ctx, x, y, w, h, 3 * S);
-  ctx.clip();
-  const pat = ctx.createPattern(fibreTile('light', 512, 71), 'repeat');
-  if (pat) {
-    ctx.globalAlpha = 0.5;
-    ctx.fillStyle = pat;
-    ctx.fillRect(x, y, w, h);
-    ctx.globalAlpha = 1;
-  }
-  ctx.restore();
 }
 
 function waxSeal(ctx, x, y, size, text) {
@@ -265,7 +253,7 @@ export class Overlays {
 
     // header
     const hy = this.headerY;
-    ctx.globalAlpha = clamp(this.t / 0.35, 0, 1);
+    ctx.globalAlpha = app.calm ? 1 : clamp(this.t / 0.35, 0, 1);
     drawText(ctx, `WAVE ${String(this.run.wave).padStart(2, '0')} CLEARED`, W / 2, hy, {
       size: 9 * S,
       role: 'sans',
@@ -291,7 +279,7 @@ export class Overlays {
     ctx.globalAlpha = 1;
 
     cards.forEach((c, i) => {
-      const appear = easeOutCubic(clamp((this.t - i * 0.06) / 0.42, 0, 1));
+      const appear = app.calm ? 1 : easeOutCubic(clamp((this.t - i * 0.06) / 0.42, 0, 1));
       ctx.save();
       ctx.globalAlpha = appear;
       ctx.translate(0, (1 - appear) * 18 * S);
@@ -520,8 +508,10 @@ export class Overlays {
     ctx.lineTo(x + w - 28 * S, ty);
     ctx.stroke();
 
-    const soundHot = { id: 'sound', action: 'sound', x: x + 28 * S, y: ty + 6 * S, w: 86 * S, h: 36 * S };
-    const musicHot = { id: 'music', action: 'music', x: x + 114 * S, y: ty + 6 * S, w: 86 * S, h: 36 * S };
+    const colW = 86 * S;
+    const soundHot = { id: 'sound', action: 'sound', x: x + 28 * S, y: ty + 6 * S, w: colW, h: 36 * S };
+    const musicHot = { id: 'music', action: 'music', x: x + 28 * S + colW, y: ty + 6 * S, w: colW, h: 36 * S };
+    const calmHot = { id: 'calm', action: 'calm', x: x + 28 * S + colW * 2, y: ty + 6 * S, w: colW, h: 36 * S };
     const drawToggle = (hot, on, label) => {
       ctx.fillStyle = on ? 'rgba(184, 66, 37, 0.9)' : 'rgba(21,23,29,0.16)';
       ctx.beginPath();
@@ -535,7 +525,14 @@ export class Overlays {
     };
     drawToggle(soundHot, this.save.sfx, `sound ${this.save.sfx ? 'on' : 'off'}`);
     drawToggle(musicHot, this.save.music, `music ${this.save.music ? 'on' : 'off'}`);
-    drawText(ctx, 'your ink is already safe', x + w - 28 * S, ty + 56 * S, {
+    drawToggle(calmHot, this.save.calm, `calm ${this.save.calm ? 'on' : 'off'}`);
+    drawText(ctx, 'calm steadies grain and flashes', x + 28 * S, ty + 58 * S, {
+      size: 7.5 * S,
+      role: 'sans',
+      color: 'rgba(21,23,29,0.4)',
+      tracking: 0.2 * S,
+    });
+    drawText(ctx, 'your ink is already safe', x + w - 28 * S, ty + 58 * S, {
       size: 8.5 * S,
       role: 'sans',
       color: 'rgba(21,23,29,0.34)',
@@ -543,7 +540,7 @@ export class Overlays {
       tracking: 0.4 * S,
     });
 
-    this.hots = [...hots, soundHot, musicHot];
+    this.hots = [...hots, soundHot, musicHot, calmHot];
   }
 
   // -------------------------------------------------------------------------
@@ -563,7 +560,7 @@ export class Overlays {
     const h = Math.min(H * 0.9, 630 * S);
     const x = (W - w) / 2;
     const y = (H - h) / 2;
-    const open = easeOutCubic(clamp(this.t / 0.55, 0, 1));
+    const open = app.calm ? 1 : easeOutCubic(clamp(this.t / 0.55, 0, 1));
     const openH = Math.max(30 * S, h * open);
 
     ctx.save();
@@ -725,7 +722,7 @@ export class Overlays {
 
     ctx.restore();
 
-    if (this.t < 0.6) {
+    if (!app.calm && this.t < 0.6) {
       const rolled = openH;
       ctx.fillStyle = '#2A1D14';
       roundRect(ctx, x - 14 * S, y + rolled - 4 * S, w + 28 * S, 10 * S, 5 * S);
