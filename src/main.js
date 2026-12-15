@@ -9,7 +9,9 @@ import { Overlays } from './ui.js';
 import { clamp } from './util.js';
 
 const canvas = document.getElementById('lake');
-const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+// Keep the normal double-buffered canvas. The low-latency 'desynchronized' hint
+// lets Android show frames mid-draw, which causes real tearing and flashing chunks.
+const ctx = canvas.getContext('2d', { alpha: false });
 
 const app = {
   W: 0,
@@ -17,14 +19,26 @@ const app = {
   S: 1,
   WL: 0,
   dpr: 1,
+  E: 1,
   safe: { top: 0, right: 0, bottom: 0, left: 0 },
   reduced: false,
+  calm: false,
 };
 
 const save = loadSave();
 const hub = new Hub(app, save, audio);
 const overlay = new Overlays(app, save, audio);
 const renderer = new Renderer(app);
+
+// Calm mode is the accessibility switch: no flashes, no shake, no twinkle or
+// pulsing. Ambient specks and grain are laid down once and stay where they are.
+app.setCalm = (next) => {
+  save.calm = !!next;
+  app.calm = save.calm;
+  app.reduced = app.calm;
+  document.documentElement.classList.toggle('calm', app.calm);
+  renderer.resize();
+};
 
 let run = null;
 let screen = 'hub';
@@ -61,9 +75,14 @@ function resize() {
   app.H = H;
   app.dpr = Math.min(window.devicePixelRatio || 1, 2);
   app.S = clamp(H / 880, 0.72, 1.55);
+  // Environment detail (grain, specks, glints, stars) follows the short side of
+  // the screen, so it stays delicate on phones and full on tablets or desktops.
+  app.E = clamp(Math.min(W, H) / 720, 0.55, 1.5);
   app.WL = Math.round(H * 0.6);
   app.safe = readSafe();
-  app.reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  app.calm = !!save.calm;
+  app.reduced = app.calm;
+  document.documentElement.classList.toggle('calm', app.calm);
   canvas.width = Math.round(W * app.dpr);
   canvas.height = Math.round(H * app.dpr);
   canvas.style.width = W + 'px';
@@ -239,6 +258,9 @@ function onUp(e) {
       save.music = !save.music;
       writeSave(save);
       audio.setEnabled({ music: save.music, sfx: save.sfx });
+    } else if (hit.action === 'calm') {
+      app.setCalm(!save.calm);
+      writeSave(save);
     }
     return;
   }
@@ -392,6 +414,10 @@ window.__ripple = {
   goHub,
   pauseRun,
   resumeRun,
+  setCalm: (on) => {
+    app.setCalm(on);
+    writeSave(save);
+  },
 };
 
 // Wait for the display face before the first real frame if it loads quickly.
