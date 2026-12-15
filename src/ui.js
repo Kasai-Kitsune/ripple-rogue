@@ -447,21 +447,24 @@ export class Overlays {
     ctx.fillRect(0, 0, W, H);
 
     const w = Math.min(W * 0.86, 380 * S);
-    const h = Math.min(H * 0.78, 440 * S);
+    const h = Math.min(H * 0.92, 440 * S);
     const x = (W - w) / 2;
     const y = (H - h) / 2;
+    // Short landscape screens squeeze the sheet's vertical rhythm so the
+    // toggles and captions stay inside the paper.
+    const k = Math.min(1, h / (440 * S));
     paperSheet(ctx, x, y, w, h, S);
 
     // seal in the corner
-    waxSeal(ctx, x + w - 34 * S, y + 34 * S, 30 * S, 'II');
+    waxSeal(ctx, x + w - 34 * S, y + 34 * S * k, 30 * S, 'II');
 
-    drawText(ctx, 'The lake waits.', x + 28 * S, y + 58 * S, {
+    drawText(ctx, 'The lake waits.', x + 28 * S, y + 58 * S * k, {
       size: Math.min(26 * S, w * 0.075),
       weight: 700,
       color: INK,
       tracking: -0.2 * S,
     });
-    drawText(ctx, 'The run waits. Not you.', x + 28 * S, y + 78 * S, {
+    drawText(ctx, 'The run waits. Not you.', x + 28 * S, y + 78 * S * k, {
       size: 8.5 * S,
       role: 'sans',
       color: 'rgba(21,23,29,0.44)',
@@ -475,21 +478,21 @@ export class Overlays {
     ];
     stats.forEach((s, i) => {
       const cx = x + 36 * S + i * ((w - 72 * S) / 3);
-      drawText(ctx, s[0], cx, y + 112 * S, {
+      drawText(ctx, s[0], cx, y + 112 * S * k, {
         size: 7 * S,
         role: 'sans',
         weight: 600,
         tracking: 1.8 * S,
         color: 'rgba(21,23,29,0.38)',
       });
-      drawText(ctx, s[1], cx, y + 132 * S, { size: 17 * S, weight: 700, color: INK });
+      drawText(ctx, s[1], cx, y + 132 * S * k, { size: 17 * S, weight: 700, color: INK });
     });
 
     const btnW = w - 56 * S;
     const bx = x + 28 * S;
-    const by = y + 158 * S;
-    const bh = 46 * S;
-    const gap = 10 * S;
+    const by = y + 158 * S * k;
+    const bh = 46 * S * k;
+    const gap = 10 * S * k;
     const hots = [
       { id: 'resume', action: 'resume', x: bx, y: by, w: btnW, h: bh },
       { id: 'restart', action: 'restart', x: bx, y: by + bh + gap, w: btnW, h: bh },
@@ -500,7 +503,7 @@ export class Overlays {
     button(ctx, hots[1], 'New stone', { S, primary: false, pressed: pressed('restart') });
     button(ctx, hots[2], 'Return to the desk', { S, primary: false, pressed: pressed('hub') });
 
-    const ty = by + (bh + gap) * 3 + 18 * S;
+    const ty = by + (bh + gap) * 3 + 18 * S * k;
     ctx.strokeStyle = 'rgba(21,23,29,0.12)';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -509,15 +512,16 @@ export class Overlays {
     ctx.stroke();
 
     const colW = 86 * S;
-    const soundHot = { id: 'sound', action: 'sound', x: x + 28 * S, y: ty + 6 * S, w: colW, h: 36 * S };
-    const musicHot = { id: 'music', action: 'music', x: x + 28 * S + colW, y: ty + 6 * S, w: colW, h: 36 * S };
-    const calmHot = { id: 'calm', action: 'calm', x: x + 28 * S + colW * 2, y: ty + 6 * S, w: colW, h: 36 * S };
+    const th = Math.max(24, 36 * S * k);
+    const soundHot = { id: 'sound', action: 'sound', x: x + 28 * S, y: ty + 6 * S * k, w: colW, h: th };
+    const musicHot = { id: 'music', action: 'music', x: x + 28 * S + colW, y: ty + 6 * S * k, w: colW, h: th };
+    const calmHot = { id: 'calm', action: 'calm', x: x + 28 * S + colW * 2, y: ty + 6 * S * k, w: colW, h: th };
     const drawToggle = (hot, on, label) => {
       ctx.fillStyle = on ? 'rgba(184, 66, 37, 0.9)' : 'rgba(21,23,29,0.16)';
       ctx.beginPath();
-      ctx.arc(hot.x + 5 * S, hot.y + 18 * S, 2.4 * S, 0, TAU);
+      ctx.arc(hot.x + 5 * S, hot.y + hot.h / 2, 2.4 * S, 0, TAU);
       ctx.fill();
-      drawText(ctx, label, hot.x + 14 * S, hot.y + 21 * S, {
+      drawText(ctx, label, hot.x + 14 * S, hot.y + hot.h / 2 + 3 * S, {
         size: 9 * S,
         role: 'sans',
         color: 'rgba(21,23,29,0.6)',
@@ -526,13 +530,13 @@ export class Overlays {
     drawToggle(soundHot, this.save.sfx, `sound ${this.save.sfx ? 'on' : 'off'}`);
     drawToggle(musicHot, this.save.music, `music ${this.save.music ? 'on' : 'off'}`);
     drawToggle(calmHot, this.save.calm, `calm ${this.save.calm ? 'on' : 'off'}`);
-    drawText(ctx, 'calm steadies grain and flashes', x + 28 * S, ty + 58 * S, {
+    drawText(ctx, 'calm steadies grain and flashes', x + 28 * S, ty + 58 * S * k, {
       size: 7.5 * S,
       role: 'sans',
       color: 'rgba(21,23,29,0.4)',
       tracking: 0.2 * S,
     });
-    drawText(ctx, 'your ink is already safe', x + w - 28 * S, ty + 58 * S, {
+    drawText(ctx, 'your ink is already safe', x + w - 28 * S, ty + 58 * S * k, {
       size: 8.5 * S,
       role: 'sans',
       color: 'rgba(21,23,29,0.34)',
@@ -557,9 +561,12 @@ export class Overlays {
     ctx.fillRect(0, 0, W, H);
 
     const w = Math.min(W * 0.9, 470 * S);
-    const h = Math.min(H * 0.9, 630 * S);
+    const h = Math.min(H * 0.94, 630 * S);
     const x = (W - w) / 2;
     const y = (H - h) / 2;
+    // Short landscape screens compress the sheet's vertical rhythm so stats,
+    // ink, upgrades and actions fit without overlapping.
+    const k = Math.min(1, h / (630 * S));
     const open = app.calm ? 1 : easeOutCubic(clamp(this.t / 0.55, 0, 1));
     const openH = Math.max(30 * S, h * open);
 
@@ -570,7 +577,7 @@ export class Overlays {
     paperSheet(ctx, x, y, w, h, S);
 
     const padX = 30 * S;
-    const markY = y + 46 * S;
+    const markY = y + 46 * S * k;
     drawText(ctx, 'THE RUN, IN INK', x + padX, markY, {
       size: 8 * S,
       role: 'sans',
@@ -579,10 +586,10 @@ export class Overlays {
       color: 'rgba(21,23,29,0.4)',
     });
     if (this.newBest) {
-      waxSeal(ctx, x + w - padX - 22 * S, y + 50 * S, 38 * S, 'BEST');
+      waxSeal(ctx, x + w - padX - 22 * S, y + 50 * S * k, 38 * S, 'BEST');
     }
 
-    drawText(ctx, 'The stone sleeps.', x + padX, y + 92 * S, {
+    drawText(ctx, 'The stone sleeps.', x + padX, y + 92 * S * k, {
       size: Math.min(30 * S, w * 0.075),
       weight: 700,
       color: INK,
@@ -595,13 +602,13 @@ export class Overlays {
       spent: 'Its momentum was gone.',
       swallowed: 'The kraken kept it.',
     };
-    drawText(ctx, reasons[r.reason] || 'The lake took it back.', x + padX, y + 112 * S, {
+    drawText(ctx, reasons[r.reason] || 'The lake took it back.', x + padX, y + 112 * S * k, {
       size: 11 * S,
       color: 'rgba(21,23,29,0.55)',
     });
 
     // distance
-    drawText(ctx, formatInt(r.ken), x + padX, y + 172 * S, {
+    drawText(ctx, formatInt(r.ken), x + padX, y + 172 * S * k, {
       size: 44 * S,
       weight: 700,
       color: INK,
@@ -609,7 +616,7 @@ export class Overlays {
     });
     setFont(ctx, 44 * S, 700, 'display', -S);
     const numW = ctx.measureText(formatInt(r.ken)).width;
-    drawText(ctx, 'ken', x + padX + numW + 10 * S, y + 170 * S, {
+    drawText(ctx, 'ken', x + padX + numW + 10 * S, y + 170 * S * k, {
       size: 9 * S,
       role: 'sans',
       weight: 500,
@@ -620,8 +627,8 @@ export class Overlays {
     ctx.strokeStyle = 'rgba(21,23,29,0.14)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(x + padX, y + 188 * S);
-    ctx.lineTo(x + w - padX, y + 188 * S);
+    ctx.moveTo(x + padX, y + 188 * S * k);
+    ctx.lineTo(x + w - padX, y + 188 * S * k);
     ctx.stroke();
 
     const cols = [
@@ -632,7 +639,7 @@ export class Overlays {
     ];
     cols.forEach((c, i) => {
       const cx = x + padX + (i % 2) * ((w - padX * 2) / 2);
-      const cy = y + 214 * S + Math.floor(i / 2) * 44 * S;
+      const cy = y + 214 * S * k + Math.floor(i / 2) * 44 * S * k;
       drawText(ctx, c[0], cx, cy, {
         size: 7.5 * S,
         role: 'sans',
@@ -640,22 +647,22 @@ export class Overlays {
         tracking: 1.7 * S,
         color: 'rgba(21,23,29,0.38)',
       });
-      drawText(ctx, c[1], cx, cy + 19 * S, { size: 17 * S, weight: 700, color: INK });
+      drawText(ctx, c[1], cx, cy + 19 * S * k, { size: 17 * S, weight: 700, color: INK });
     });
 
     // ink gathered
-    const iy = y + 306 * S;
+    const iy = y + 306 * S * k;
     ctx.fillStyle = 'rgba(21,23,29,0.06)';
-    roundRect(ctx, x + padX, iy, w - padX * 2, 46 * S, 3 * S);
+    roundRect(ctx, x + padX, iy, w - padX * 2, 46 * S * k, 3 * S);
     ctx.fill();
-    drawText(ctx, 'INK GATHERED', x + padX + 14 * S, iy + 27 * S, {
+    drawText(ctx, 'INK GATHERED', x + padX + 14 * S, iy + 27 * S * k, {
       size: 8 * S,
       role: 'sans',
       weight: 600,
       tracking: 1.9 * S,
       color: 'rgba(21,23,29,0.46)',
     });
-    drawText(ctx, `+${formatInt(r.ink)}`, x + w - padX - 16 * S, iy + 29 * S, {
+    drawText(ctx, `+${formatInt(r.ink)}`, x + w - padX - 16 * S, iy + 29 * S * k, {
       size: 20 * S,
       weight: 700,
       color: '#7A5A1E',
@@ -664,7 +671,7 @@ export class Overlays {
 
     // upgrades kept
     if (r.upgrades.length) {
-      const uy = y + 368 * S;
+      const uy = y + 368 * S * k;
       drawText(ctx, 'INKS KEPT', x + padX, uy, {
         size: 7.5 * S,
         role: 'sans',
@@ -674,7 +681,7 @@ export class Overlays {
       });
       const shown = r.upgrades.slice(0, 6);
       if (r.upgrades.length > 6) {
-        drawText(ctx, `+${r.upgrades.length - 6}`, x + w - padX, uy + 4 * S, {
+        drawText(ctx, `+${r.upgrades.length - 6}`, x + w - padX, uy + 4 * S * k, {
           size: 8 * S,
           role: 'sans',
           color: 'rgba(21,23,29,0.36)',
@@ -688,13 +695,13 @@ export class Overlays {
         const col = i % 2;
         const rowI = Math.floor(i / 2);
         const sx = x + padX + 9 * S + col * ((w - padX * 2) / 2);
-        const sy = uy + 27 * S + rowI * 23 * S;
+        const sy = uy + 27 * S * k + rowI * 23 * S * k;
         ctx.strokeStyle = 'rgba(21,23,29,0.13)';
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.arc(sx, sy - 3.5 * S, 9 * S, 0, TAU);
+        ctx.arc(sx, sy - 3.5 * S * k, 9 * S, 0, TAU);
         ctx.stroke();
-        drawSigil(ctx, up.sigil, sx, sy - 3.5 * S, 6 * S, c.color);
+        drawSigil(ctx, up.sigil, sx, sy - 3.5 * S * k, 6 * S, c.color);
         drawText(ctx, up.name, sx + 15 * S, sy, {
           size: 9.5 * S,
           color: 'rgba(21,23,29,0.7)',
@@ -706,9 +713,9 @@ export class Overlays {
 
     // actions
     const btnW = w - padX * 2;
-    const by = y + h - 108 * S;
-    const again = { id: 'again', action: 'again', x: x + padX, y: by, w: btnW, h: 48 * S };
-    const hub = { id: 'hub', action: 'hub', x: x + padX, y: by + 54 * S, w: btnW, h: 36 * S };
+    const by = y + h - 108 * S * k;
+    const again = { id: 'again', action: 'again', x: x + padX, y: by, w: btnW, h: 48 * S * k };
+    const hub = { id: 'hub', action: 'hub', x: x + padX, y: by + 54 * S * k, w: btnW, h: 36 * S * k };
     button(ctx, again, 'Skip again', {
       S,
       primary: true,

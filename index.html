@@ -24,6 +24,13 @@
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23090D16'/%3E%3Ccircle cx='32' cy='30' r='13' fill='%23EDE4D1'/%3E%3Cellipse cx='32' cy='46' rx='21' ry='4.5' fill='none' stroke='%23C74B2C' stroke-width='2.5'/%3E%3Cellipse cx='32' cy='46' rx='14' ry='2.8' fill='none' stroke='%238A93A8' stroke-width='1.6'/%3E%3C/svg%3E"
     />
     <link rel="stylesheet" href="styles.css" />
+    <script>
+      // Apply a saved calm setting before first paint so the boot mark never animates.
+      try {
+        var savedCalm = JSON.parse(localStorage.getItem('ripple-rogue.save.v1') || 'null');
+        if (savedCalm && savedCalm.calm) document.documentElement.classList.add('calm');
+      } catch (err) {}
+    </script>
   </head>
   <body>
     <main id="stage">
