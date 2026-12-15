@@ -138,6 +138,14 @@ body {
   color: var(--paper);
 }
 
+html.calm .enso {
+  animation: none;
+}
+
+html.calm #boot {
+  transition: opacity 300ms ease, visibility 300ms;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .enso {
     animation: none;
