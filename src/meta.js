@@ -127,6 +127,14 @@ export const PAGES = [
 
 export const ENEMY_ORDER = ['drifter', 'weed', 'kraken', 'leaper', 'splatter', 'leviathan'];
 
+export function systemReducedMotion() {
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch (e) {
+    return false;
+  }
+}
+
 export function defaultSave() {
   return {
     version: 1,
@@ -144,6 +152,7 @@ export function defaultSave() {
     stains: [],
     music: true,
     sfx: true,
+    calm: systemReducedMotion(),
     seenTutorial: false,
     bestWave: 0,
   };
@@ -177,6 +186,7 @@ export function loadSave() {
       .slice(-44);
     if (!CORES.some((c) => c.id === save.core && save.cores.includes(c.id))) save.core = 'river';
     if (!BRUSHES.some((b) => b.id === save.brush && save.brushes.includes(b.id))) save.brush = 'ink';
+    if (typeof save.calm !== 'boolean') save.calm = systemReducedMotion();
     return save;
   } catch (e) {
     return base;
@@ -250,14 +260,15 @@ export function equipBrush(save, id) {
 
 export function addStains(save, stains) {
   for (const s of stains) {
-    if (!s) continue;
-    save.stains.push({
-      x: Math.max(0.04, Math.min(0.96, s.x)),
-      y: Math.max(0.04, Math.min(0.96, s.y)),
-      r: Math.max(0.008, Math.min(0.09, s.r)),
-      seed: (s.seed || 1) | 0,
-      a: s.a == null ? 0.5 : s.a,
-    });
+    if (s) {
+      save.stains.push({
+        x: Math.max(0.04, Math.min(0.96, s.x)),
+        y: Math.max(0.04, Math.min(0.96, s.y)),
+        r: Math.max(0.008, Math.min(0.09, s.r)),
+        seed: (s.seed || 1) | 0,
+        a: s.a == null ? 0.5 : s.a,
+      });
+    }
   }
   if (save.stains.length > 44) save.stains = save.stains.slice(-44);
   writeSave(save);
