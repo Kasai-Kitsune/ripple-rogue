@@ -2,8 +2,7 @@
 
 @font-face {
   font-family: 'Shippori Mincho';
-  src: url('https://fonts.gstatic.com/s/shipporimincho/v17/VdGDAZweH5EbgHY6YExcZfDoj0B4L9aW45sP.woff2') format('woff2'),
-       url('assets/shippori-500.woff2') format('woff2');
+  src: url('assets/shippori-500.woff2') format('woff2');
   font-weight: 500;
   font-style: normal;
   font-display: swap;
@@ -12,8 +11,7 @@
 
 @font-face {
   font-family: 'Shippori Mincho';
-  src: url('https://fonts.gstatic.com/s/shipporimincho/v17/VdGDAZweH5EbgHY6YExcZfDoj0B4Z9CW45sP.woff2') format('woff2'),
-       url('assets/shippori-700.woff2') format('woff2');
+  src: url('assets/shippori-700.woff2') format('woff2');
   font-weight: 700;
   font-style: normal;
   font-display: swap;

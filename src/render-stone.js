@@ -147,7 +147,6 @@ export function installStone(Renderer) {
     // perfect window ring on the water
     if (run.state === 'flight' && st.vy > 0) {
       const tt = run.timeToWater();
-      const win = 0.15 * run.mods.window;
       if (tt >= 0 && tt < 0.7) {
         const ix = st.x + st.vx * tt;
         const p = clamp(tt / 0.7, 0, 1);

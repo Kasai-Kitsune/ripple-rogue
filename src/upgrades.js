@@ -55,7 +55,7 @@ export const UPGRADES = [
     name: 'Thorned Stone',
     cat: 'red',
     sigil: 'thorned',
-    desc: 'Bouncing off a blot leaves it bleeding.',
+    desc: 'Blots that survive your blows keep bleeding.',
     apply(run) {
       run.mods.thorned = true;
     },

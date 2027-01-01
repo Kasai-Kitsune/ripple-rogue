@@ -109,6 +109,25 @@ function setSceneForRun() {
   audio.setScene(run.boss ? 'boss' : 'run');
 }
 
+function audioFlags() {
+  return {
+    music: save.music,
+    sfx: save.sfx,
+    musicVol: save.musicVol,
+    sfxVol: save.sfxVol,
+  };
+}
+
+function wakeAudio() {
+  audio.init();
+  if (!started) {
+    started = true;
+    audio.setEnabled(audioFlags());
+    const scene = screen === 'hub' || screen === 'summary' ? 'hub' : 'run';
+    audio.setScene(scene);
+  }
+}
+
 // Leaving a run early still keeps what the player earned.
 function bankRun() {
   if (!run || run.recorded || run.state === 'aim') return;
@@ -174,12 +193,7 @@ function pointFromEvent(e) {
 
 function onDown(e) {
   if (e.cancelable) e.preventDefault();
-  audio.init();
-  if (!started) {
-    started = true;
-    audio.setEnabled({ music: save.music, sfx: save.sfx });
-    audio.setScene(screen === 'hub' ? 'hub' : 'run');
-  }
+  wakeAudio();
   const p = pointFromEvent(e);
   try {
     canvas.setPointerCapture(e.pointerId);
@@ -220,6 +234,39 @@ function onMove(e) {
   }
 }
 
+function applyOverlayHit(hit) {
+  if (!hit) return;
+  if (screen === 'draft' && hit.action === 'pick') {
+    run.chooseUpgrade(hit.upgrade);
+    overlay.close();
+    screen = 'run';
+    setSceneForRun();
+    return;
+  }
+  if (screen === 'pause') {
+    if (hit.action === 'resume') resumeRun();
+    else if (hit.action === 'restart') startRun();
+    else if (hit.action === 'hub') goHub();
+    else if (hit.action === 'sound') {
+      save.sfx = !save.sfx;
+      writeSave(save);
+      audio.setEnabled(audioFlags());
+    } else if (hit.action === 'music') {
+      save.music = !save.music;
+      writeSave(save);
+      audio.setEnabled(audioFlags());
+    } else if (hit.action === 'calm') {
+      app.setCalm(!save.calm);
+      writeSave(save);
+    }
+    return;
+  }
+  if (screen === 'summary') {
+    if (hit.action === 'again') startRun();
+    else if (hit.action === 'hub') goHub();
+  }
+}
+
 function onUp(e) {
   const p = pointFromEvent(e);
   if (screen === 'hub') {
@@ -237,37 +284,7 @@ function onUp(e) {
     }
     return;
   }
-  const hit = overlay.up(p.x, p.y);
-  if (!hit) return;
-  if (screen === 'draft' && hit.action === 'pick') {
-    run.chooseUpgrade(hit.upgrade);
-    overlay.close();
-    screen = 'run';
-    setSceneForRun();
-    return;
-  }
-  if (screen === 'pause') {
-    if (hit.action === 'resume') resumeRun();
-    else if (hit.action === 'restart') startRun();
-    else if (hit.action === 'hub') goHub();
-    else if (hit.action === 'sound') {
-      save.sfx = !save.sfx;
-      writeSave(save);
-      audio.setEnabled({ music: save.music, sfx: save.sfx });
-    } else if (hit.action === 'music') {
-      save.music = !save.music;
-      writeSave(save);
-      audio.setEnabled({ music: save.music, sfx: save.sfx });
-    } else if (hit.action === 'calm') {
-      app.setCalm(!save.calm);
-      writeSave(save);
-    }
-    return;
-  }
-  if (screen === 'summary') {
-    if (hit.action === 'again') startRun();
-    else if (hit.action === 'hub') goHub();
-  }
+  applyOverlayHit(overlay.up(p.x, p.y));
 }
 
 canvas.addEventListener('pointerdown', onDown, { passive: false });
@@ -277,20 +294,58 @@ window.addEventListener('pointercancel', onUp, { passive: true });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'Space') {
-    e.preventDefault();
-    audio.init();
-    if (screen === 'run' && run) {
-      if (run.state === 'aim') {
-        const S = app.S;
-        run.launch({ x: 170 * S, y: -72 * S, len: 185 * S, maxPull: 230 * S });
-      } else if (run.state === 'flight') {
-        run.tap();
+  const code = e.code;
+  if (code === 'Escape') {
+    if (screen === 'run') {
+      e.preventDefault();
+      pauseRun();
+    } else if (screen === 'pause') {
+      e.preventDefault();
+      resumeRun();
+    } else if (screen === 'hub') {
+      const res = hub.handleKey(e);
+      if (res) {
+        wakeAudio();
+        e.preventDefault();
       }
     }
-  } else if (e.code === 'Escape') {
-    if (screen === 'run') pauseRun();
-    else if (screen === 'pause') resumeRun();
+    return;
+  }
+  if (code === 'Space' && screen === 'run' && run) {
+    e.preventDefault();
+    wakeAudio();
+    if (run.state === 'aim') {
+      const S = app.S;
+      run.launch({ x: 170 * S, y: -72 * S, len: 185 * S, maxPull: 230 * S });
+    } else if (run.state === 'flight') {
+      run.tap();
+    }
+    return;
+  }
+  if (screen === 'hub') {
+    const res = hub.handleKey(e);
+    if (res) {
+      wakeAudio();
+      e.preventDefault();
+    }
+    if (res === 'start') {
+      audio.sfx('launch', { gain: 0.6 });
+      startRun();
+    }
+    return;
+  }
+  if (screen === 'draft' || screen === 'pause' || screen === 'summary') {
+    const hit = overlay.handleKey(e);
+    const keys = [
+      'Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
+      'Enter', 'NumpadEnter', 'Space',
+      'Digit1', 'Digit2', 'Digit3', 'Numpad1', 'Numpad2', 'Numpad3',
+    ];
+    if (hit || keys.includes(code)) e.preventDefault();
+    if (hit) {
+      wakeAudio();
+      applyOverlayHit(hit);
+    }
   }
 });
 
@@ -298,7 +353,7 @@ window.addEventListener('keydown', (e) => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     audio.suspend();
-    if (screen === 'run' && run && run.state === 'flight') pauseRun();
+    if (screen === 'run' && run && (run.state === 'flight' || run.state === 'aim')) pauseRun();
   } else {
     audio.resume();
   }

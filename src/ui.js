@@ -103,6 +103,12 @@ function button(ctx, rect, label, opts) {
       tracking: 0.4 * S,
     });
   }
+  if (opts.focused) {
+    ctx.strokeStyle = 'rgba(199, 75, 44, 0.95)';
+    ctx.lineWidth = 2 * S;
+    roundRect(ctx, rect.x - 3 * S, rect.y - 3 * S, rect.w + 6 * S, rect.h + 6 * S, 5 * S);
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
@@ -116,6 +122,7 @@ export class Overlays {
     this.hots = [];
     this.pressed = null;
     this.hover = null;
+    this.focus = null;
     this.run = null;
     this.result = null;
     this.newBest = false;
@@ -128,6 +135,7 @@ export class Overlays {
     this.t = 0;
     this.hots = [];
     this.pressed = null;
+    this.focus = null;
     this.ready = false;
   }
 
@@ -137,6 +145,7 @@ export class Overlays {
     this.t = 0;
     this.hots = [];
     this.pressed = null;
+    this.focus = null;
     this.ready = false;
   }
 
@@ -148,11 +157,13 @@ export class Overlays {
     this.t = 0;
     this.hots = [];
     this.pressed = null;
+    this.focus = null;
     this.ready = false;
   }
 
   close() {
     this.mode = null;
+    this.focus = null;
     this.ready = false;
   }
 
@@ -169,6 +180,39 @@ export class Overlays {
     this.pressed = null;
     const hit = this.hots.find((h) => this.inHit(h, x, y));
     if (hit) this.pressed = hit;
+    this.focus = hit ? hit.id : null;
+  }
+
+  handleKey(e) {
+    if (!this.hots.length) return null;
+    const code = e.code;
+    if (this.mode === 'draft') {
+      const map = { Digit1: 0, Digit2: 1, Digit3: 2, Numpad1: 0, Numpad2: 1, Numpad3: 2 };
+      if (code in map) return this.hots[map[code]] || null;
+    }
+    if (code === 'Tab' || code === 'ArrowRight' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowUp') {
+      const list = this.hots.filter((h) => !h.needReady || this.ready);
+      if (!list.length) return null;
+      const dir = code === 'ArrowLeft' || code === 'ArrowUp' || (code === 'Tab' && e.shiftKey) ? -1 : 1;
+      const i = list.findIndex((h) => h.id === this.focus);
+      const next = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
+      this.focus = list[next].id;
+      return null;
+    }
+    if (code === 'Enter' || code === 'NumpadEnter' || code === 'Space') {
+      const list = this.hots.filter((h) => !h.needReady || this.ready);
+      if (!list.length) return null;
+      let hit = list.find((h) => h.id === this.focus);
+      if (!hit) {
+        this.focus = list[0].id;
+        // Do not auto-pick the first card just because Space was pressed
+        // right as a wave ended. Show the focus ring instead.
+        if (this.mode === 'draft') return null;
+        hit = list[0];
+      }
+      return hit;
+    }
+    return null;
   }
 
   move(x, y) {
@@ -269,12 +313,13 @@ export class Overlays {
       align: 'center',
       tracking: -0.2 * S,
     });
-    drawText(ctx, 'three offered · one kept', W / 2, hy + 52 * S, {
+    drawText(ctx, 'three offered · one kept · press 1–3 or tap', W / 2, hy + 52 * S, {
       size: 9 * S,
       role: 'sans',
       color: 'rgba(237,228,209,0.38)',
       align: 'center',
       tracking: 1.2 * S,
+      maxWidth: W * 0.9,
     });
     ctx.globalAlpha = 1;
 
@@ -295,6 +340,7 @@ export class Overlays {
     const cat = CATS[o.cat];
     const hovered = this.hover === 'pick-' + o.id;
     const pressed = this.pressed && this.pressed.id === 'pick-' + o.id;
+    const focused = this.focus === 'pick-' + o.id;
 
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.4)';
@@ -321,21 +367,23 @@ export class Overlays {
       ctx.fillRect(x, y, 4.5 * S, h);
     }
 
-    if (hovered || pressed) {
-      ctx.strokeStyle = 'rgba(184, 66, 37, 0.55)';
-      ctx.lineWidth = 1.4 * S;
+    if (hovered || pressed || focused) {
+      ctx.strokeStyle = focused ? 'rgba(184, 66, 37, 0.95)' : 'rgba(184, 66, 37, 0.55)';
+      ctx.lineWidth = (focused ? 2.2 : 1.4) * S;
       roundRect(ctx, x + 0.7 * S, y + 0.7 * S, w - 1.4 * S, h - 1.4 * S, 3 * S);
       ctx.stroke();
     }
 
     const padX = column ? 20 * S : 22 * S;
-    const topLabelY = column ? y + 34 * S : y + 26 * S;
-    drawText(ctx, cat.label.toUpperCase(), x + padX, topLabelY, {
-      size: 7.5 * S,
+    const compact = !column && h < 96 * S;
+    const topLabelY = column ? y + 34 * S : compact ? y + h * 0.3 : y + 26 * S;
+    drawText(ctx, cat.label.toUpperCase(), compact ? x + w - 18 * S : x + padX, topLabelY, {
+      size: (compact ? 6.5 : 7.5) * S,
       role: 'sans',
       weight: 700,
-      tracking: 2 * S,
+      tracking: (compact ? 1.4 : 2) * S,
       color: cat.color,
+      align: compact ? 'right' : 'left',
     });
 
     if (column) {
@@ -396,6 +444,26 @@ export class Overlays {
       ctx.beginPath();
       ctx.arc(x + w - padX - 3 * S, y + h - 22 * S, 3.2 * S, 0, TAU);
       ctx.fill();
+    } else if (compact) {
+      // Short landscape cards: one tight row so name and blurb never collide
+      // with the stripe or the footer.
+      const sigR = Math.min(20 * S, h * 0.32);
+      drawSigil(ctx, o.sigil, x + padX + sigR, y + h / 2, sigR, INK);
+      const tx = x + padX + sigR * 2 + 12 * S;
+      const textW = x + w - 18 * S - tx;
+      drawText(ctx, o.name, tx, y + h * 0.47, {
+        size: Math.min(15 * S, w * 0.04),
+        weight: 700,
+        color: INK,
+        maxWidth: textW,
+      });
+      drawText(ctx, o.desc, tx, y + h * 0.8, {
+        size: 9.5 * S,
+        role: 'sans',
+        weight: 500,
+        color: 'rgba(21,23,29,0.62)',
+        maxWidth: textW,
+      });
     } else {
       drawSigil(ctx, o.sigil, x + 42 * S, y + h / 2, 25 * S, INK);
       drawText(ctx, o.name, x + 76 * S, y + 36 * S, {
@@ -446,13 +514,17 @@ export class Overlays {
     ctx.fillStyle = 'rgba(4, 6, 10, 0.62)';
     ctx.fillRect(0, 0, W, H);
 
-    const w = Math.min(W * 0.86, 380 * S);
-    const h = Math.min(H * 0.92, 440 * S);
+    const upgrades = this.run.taken || [];
+    const upRows = Math.ceil(upgrades.length / 2);
+    const cur = upgrades.length ? 174 + upRows * 17 : 184;
+    const desired = (cur + 268) * S;
+    const w = Math.min(W * 0.9, 430 * S);
+    const h = Math.min(H * 0.94, desired);
     const x = (W - w) / 2;
     const y = (H - h) / 2;
     // Short landscape screens squeeze the sheet's vertical rhythm so the
-    // toggles and captions stay inside the paper.
-    const k = Math.min(1, h / (440 * S));
+    // build list, toggles and captions stay inside the paper.
+    const k = Math.min(1, h / desired);
     paperSheet(ctx, x, y, w, h, S);
 
     // seal in the corner
@@ -488,9 +560,47 @@ export class Overlays {
       drawText(ctx, s[1], cx, y + 132 * S * k, { size: 17 * S, weight: 700, color: INK });
     });
 
+    // the inks kept on this stone, in two compact columns
+    drawText(ctx, 'INKS KEPT', x + 28 * S, y + 150 * S * k, {
+      size: 7 * S,
+      role: 'sans',
+      weight: 600,
+      tracking: 1.8 * S,
+      color: 'rgba(21,23,29,0.38)',
+    });
+    if (!upgrades.length) {
+      drawText(ctx, 'None yet. Clear a wave to draft ink.', x + 28 * S, y + 170 * S * k, {
+        size: 9.5 * S,
+        color: 'rgba(21,23,29,0.5)',
+      });
+    } else {
+      const listW = w - 56 * S;
+      const colW = listW / 2;
+      upgrades.forEach((id, i) => {
+        const up = upgradeById(id);
+        if (!up) return;
+        const c = CATS[up.cat];
+        const col = i % 2;
+        const rowI = Math.floor(i / 2);
+        const sx = x + 28 * S + col * colW + 7 * S;
+        const sy = y + (160 + rowI * 17 + 11) * S * k;
+        ctx.strokeStyle = 'rgba(21,23,29,0.13)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(sx, sy - 3.2 * S, 7 * S, 0, TAU);
+        ctx.stroke();
+        drawSigil(ctx, up.sigil, sx, sy - 3.2 * S, 4.8 * S, c.color);
+        drawText(ctx, up.name, sx + 12 * S, sy, {
+          size: 9 * S,
+          color: 'rgba(21,23,29,0.72)',
+          maxWidth: colW - 30 * S,
+        });
+      });
+    }
+
     const btnW = w - 56 * S;
     const bx = x + 28 * S;
-    const by = y + 158 * S * k;
+    const by = y + cur * S * k;
     const bh = 46 * S * k;
     const gap = 10 * S * k;
     const hots = [
@@ -499,9 +609,10 @@ export class Overlays {
       { id: 'hub', action: 'hub', x: bx, y: by + (bh + gap) * 2, w: btnW, h: bh },
     ];
     const pressed = (id) => this.pressed && this.pressed.id === id;
-    button(ctx, hots[0], 'Keep skipping', { S, primary: true, pressed: pressed('resume') });
-    button(ctx, hots[1], 'New stone', { S, primary: false, pressed: pressed('restart') });
-    button(ctx, hots[2], 'Return to the desk', { S, primary: false, pressed: pressed('hub') });
+    const focused = (id) => this.focus === id;
+    button(ctx, hots[0], 'Keep skipping', { S, primary: true, pressed: pressed('resume'), focused: focused('resume') });
+    button(ctx, hots[1], 'New stone', { S, primary: false, pressed: pressed('restart'), focused: focused('restart') });
+    button(ctx, hots[2], 'Return to the desk', { S, primary: false, pressed: pressed('hub'), focused: focused('hub') });
 
     const ty = by + (bh + gap) * 3 + 18 * S * k;
     ctx.strokeStyle = 'rgba(21,23,29,0.12)';
@@ -517,6 +628,7 @@ export class Overlays {
     const musicHot = { id: 'music', action: 'music', x: x + 28 * S + colW, y: ty + 6 * S * k, w: colW, h: th };
     const calmHot = { id: 'calm', action: 'calm', x: x + 28 * S + colW * 2, y: ty + 6 * S * k, w: colW, h: th };
     const drawToggle = (hot, on, label) => {
+      const foc = this.focus === hot.id;
       ctx.fillStyle = on ? 'rgba(184, 66, 37, 0.9)' : 'rgba(21,23,29,0.16)';
       ctx.beginPath();
       ctx.arc(hot.x + 5 * S, hot.y + hot.h / 2, 2.4 * S, 0, TAU);
@@ -524,8 +636,16 @@ export class Overlays {
       drawText(ctx, label, hot.x + 14 * S, hot.y + hot.h / 2 + 3 * S, {
         size: 9 * S,
         role: 'sans',
-        color: 'rgba(21,23,29,0.6)',
+        color: foc ? '#B84225' : 'rgba(21,23,29,0.6)',
       });
+      if (foc) {
+        ctx.strokeStyle = 'rgba(184, 66, 37, 0.9)';
+        ctx.lineWidth = 1.4 * S;
+        ctx.beginPath();
+        ctx.moveTo(hot.x + 12 * S, hot.y + hot.h / 2 + 8 * S);
+        ctx.lineTo(hot.x + hot.w - 6 * S, hot.y + hot.h / 2 + 8 * S);
+        ctx.stroke();
+      }
     };
     drawToggle(soundHot, this.save.sfx, `sound ${this.save.sfx ? 'on' : 'off'}`);
     drawToggle(musicHot, this.save.music, `music ${this.save.music ? 'on' : 'off'}`);
@@ -720,11 +840,13 @@ export class Overlays {
       S,
       primary: true,
       pressed: this.pressed && this.pressed.id === 'again',
+      focused: this.focus === 'again',
     });
     button(ctx, hub, 'Return to the desk', {
       S,
       primary: false,
       pressed: this.pressed && this.pressed.id === 'hub',
+      focused: this.focus === 'hub',
     });
 
     ctx.restore();

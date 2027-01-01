@@ -18,6 +18,8 @@ import {
   easeOutCubic,
   smoothstep,
   formatInt,
+  drawParagraph,
+  wrapLines,
 } from './util.js';
 import {
   CORES,
@@ -31,9 +33,11 @@ import {
   coreById,
   brushById,
   writeSave,
+  resetProgress,
 } from './meta.js';
 
 const INK = '#171A20';
+const VOL_STEPS = [0, 0.25, 0.5, 0.75, 1];
 
 function drawSeal(ctx, x, y, size, color = '#B8402A') {
   ctx.save();
@@ -113,12 +117,36 @@ export class Hub {
     this.modal = null;
     this.toast = null;
     this.enterT = 0;
+    this.focus = null;
+    this._welcomeShown = false;
   }
 
   enter() {
     this.enterT = 0;
     this.modal = null;
     this.pressed = null;
+    this.focus = null;
+    // First visit: open the short guide before the player meets the lake.
+    if (!this.save.seenTutorial && !this._welcomeShown) {
+      this._welcomeShown = true;
+      this.modal = { tab: 'help', scroll: 0, detail: null, drag: null, confirmReset: false };
+      // Mark the guide as seen as soon as it opens, so leaving through another
+      // tab or closing the page later does not show it again on the next visit.
+      this.markHelpSeen();
+    }
+  }
+
+  markHelpSeen() {
+    if (!this.save.seenTutorial) {
+      this.save.seenTutorial = true;
+      writeSave(this.save);
+    }
+  }
+
+  pageUnlocked(id) {
+    if (this.save.pages.includes(id)) return true;
+    if (id === 'leviathan') return (this.save.bossKills || 0) > 0;
+    return !!(this.save.kills && this.save.kills[id] > 0);
   }
 
   update(dt) {
@@ -133,15 +161,20 @@ export class Hub {
 
   build() {
     const app = this.app;
-    const S = app.S;
     const portrait = app.W < app.H * 1.05;
+    const compact = !portrait && app.H < 500;
+    // app.S is clamped on small screens, so the compact desk scales again with
+    // viewport height. This keeps every footer control inside the paper on
+    // short landscape phones (320px tall and similar).
+    const S = compact ? app.S * Math.min(1, app.H / 390) : app.S;
     const maxW = portrait ? Math.min(app.W * 0.88, 470 * S) : Math.min(app.W * 0.72, 780 * S);
     const paper = {
       x: (app.W - maxW) / 2,
-      y: portrait ? app.H * 0.095 : app.H * 0.115,
+      y: portrait ? app.H * 0.095 : compact ? app.H * 0.045 : app.H * 0.115,
       w: maxW,
-      h: portrait ? app.H * 0.79 : app.H * 0.76,
+      h: portrait ? app.H * 0.79 : compact ? app.H * 0.9 : app.H * 0.76,
       portrait,
+      compact,
     };
     const padX = portrait ? 24 * S : 40 * S;
     const content = {
@@ -152,21 +185,21 @@ export class Hub {
     };
 
     const hots = [];
-    const titleSize = Math.min((portrait ? 40 : 52) * S, content.w * 0.115);
+    const titleSize = Math.min((portrait ? 40 : compact ? 46 : 52) * S, content.w * 0.115);
     const buttonW = Math.min(content.w * 0.88, 350 * S);
-    const buttonH = 56 * S;
+    const buttonH = (compact ? 46 : 56) * S;
     const button = {
       x: paper.x + (paper.w - buttonW) / 2,
-      y: content.y + content.h * 0.585,
+      y: compact ? paper.y + 150 * S : content.y + content.h * 0.585,
       w: buttonW,
       h: buttonH,
       label: 'Take the stone',
     };
     hots.push({ id: 'start', action: 'start', ...button });
 
-    const footY = paper.y + paper.h - 78 * S;
-    const audioY = paper.y + paper.h - 42 * S;
-    const footH = 34 * S;
+    const footY = compact ? paper.y + 374 * S : paper.y + paper.h - 78 * S;
+    const audioY = compact ? paper.y + 414 * S : paper.y + paper.h - 42 * S;
+    const footH = (compact ? 30 : 34) * S;
     const shopW = 86 * S;
     const bestW = 82 * S;
     const sndW = 66 * S;
@@ -175,6 +208,7 @@ export class Hub {
     const foot = [
       { id: 'shop', action: 'shop', label: 'Ink shop', x: content.x, y: footY, w: shopW + 10 * S, h: footH },
       { id: 'bestiary', action: 'bestiary', label: 'Bestiary', x: content.x + shopW + 14 * S, y: footY, w: bestW + 10 * S, h: footH },
+      { id: 'help', action: 'help', label: 'How to play', x: content.x + shopW + bestW + 30 * S, y: footY, w: 86 * S, h: footH },
     ];
     const rightEdge = content.x + content.w;
     const soundOn = this.save.sfx;
@@ -212,7 +246,7 @@ export class Hub {
     });
     for (const f of foot) hots.push(f);
 
-    this.layout = { paper, content, button, hots, titleSize, foot, portrait };
+    this.layout = { paper, content, button, hots, titleSize, foot, portrait, compact };
     this.hots = hots;
 
     if (this.modal) this.layoutModal();
@@ -237,8 +271,8 @@ export class Hub {
       h: closeSize,
     });
 
-    const tabs = ['cores', 'brushes', 'lore'];
-    const tabW = Math.min(sheet.w - 48 * S, 420 * S) / 3;
+    const tabs = ['cores', 'brushes', 'lore', 'records', 'help', 'options'];
+    const tabW = Math.min(sheet.w - 48 * S, 444 * S) / tabs.length;
     const tabY = sheet.y + 54 * S;
     const tabX = sheet.x + 24 * S;
     const tabHots = tabs.map((tab, i) => ({
@@ -286,17 +320,22 @@ export class Hub {
           equipped: this.save.brush === b.id,
           color: b.ring,
         }));
-      } else {
-        rows = PAGES.map((p) => ({
-          kind: 'page',
-          id: p.id,
-          name: p.name,
-          blurb: p.haiku[1],
-          cost: p.cost,
-          owned: this.save.pages.includes(p.id),
-          equipped: false,
-          haiku: p.haiku,
-        }));
+      } else if (modal.tab === 'lore') {
+        rows = PAGES.map((p) => {
+          const owned = this.save.pages.includes(p.id);
+          const locked = !owned && !this.pageUnlocked(p.id);
+          return {
+            kind: 'page',
+            id: p.id,
+            name: p.name,
+            blurb: locked ? 'Clear this blot to unlock its page.' : p.haiku[1],
+            cost: p.cost,
+            owned,
+            equipped: false,
+            locked,
+            haiku: p.haiku,
+          };
+        });
       }
     }
 
@@ -309,22 +348,83 @@ export class Hub {
     if (!modal.detail) {
       rows.forEach((r, i) => {
         const y = pane.y + i * rowH - modal.scroll;
-        const clippedTop = Math.max(y, pane.y);
-        const clippedBottom = Math.min(y + rowH - 8 * S, pane.y + pane.h);
-        if (clippedBottom <= clippedTop) return;
         hots.push({
           id: 'row-' + r.kind + '-' + r.id,
           action: 'row',
           row: r,
+          rowIndex: i,
           x: pane.x,
-          y: clippedTop,
+          y,
           w: pane.w,
-          h: clippedBottom - clippedTop,
+          h: rowH - 8 * S,
         });
       });
     }
 
-    this.modalLayout = { sheet, pane, rows, rowH, tabHots, close: hots[0], allHots: hots };
+    let helpOk = null;
+    if (!modal.detail && modal.tab === 'help') {
+      const bw = Math.min(150 * S, sheet.w - 60 * S);
+      helpOk = {
+        id: 'help-ok',
+        action: 'close',
+        x: sheet.x + (sheet.w - bw) / 2,
+        y: sheet.y + sheet.h - 56 * S,
+        w: bw,
+        h: 38 * S,
+      };
+      hots.push(helpOk);
+    }
+
+    let resetHot = null;
+    if (!modal.detail && modal.tab === 'options') {
+      for (let i = 0; i < 2; i++) {
+        const target = i === 0 ? 'music' : 'sfx';
+        const rowY = pane.y + 10 * S + i * 64 * S;
+        const btn = 32 * S;
+        const minusX = pane.x + pane.w - 70 * S;
+        const plusX = pane.x + pane.w - 34 * S;
+        hots.push({
+          id: target + '-down',
+          action: 'volume',
+          target,
+          step: -1,
+          x: minusX,
+          y: rowY,
+          w: btn,
+          h: btn,
+        });
+        hots.push({
+          id: target + '-up',
+          action: 'volume',
+          target,
+          step: 1,
+          x: plusX,
+          y: rowY,
+          w: btn,
+          h: btn,
+        });
+      }
+      resetHot = {
+        id: 'reset',
+        action: 'reset',
+        x: pane.x + 4 * S,
+        y: pane.y + 224 * S,
+        w: Math.min(pane.w - 8 * S, 230 * S),
+        h: 36 * S,
+      };
+      hots.push(resetHot);
+    }
+
+    this.modalLayout = {
+      sheet,
+      pane,
+      rows,
+      rowH,
+      tabHots,
+      close: hots[0],
+      helpOk,
+      resetHot,
+    };
     if (!modal.detail) {
       this.modalHots = hots;
     } else {
@@ -333,6 +433,72 @@ export class Hub {
         { id: 'back', action: 'back', x: sheet.x + 20 * S, y: sheet.y + 16 * S, w: 90 * S, h: 42 * S },
       ];
     }
+  }
+
+  activeHots() {
+    const list = this.modal ? this.modalHots || [] : this.hots || [];
+    return list.filter((h) => h && h.action);
+  }
+
+  moveFocus(dir) {
+    const list = this.activeHots();
+    if (!list.length) return;
+    const i = list.findIndex((h) => h.id === this.focus);
+    const next = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
+    this.focus = list[next].id;
+    this.ensureFocusVisible();
+  }
+
+  ensureFocusVisible() {
+    if (!this.modal || !this.modalLayout || !this.modal.pane) return;
+    const h = (this.modalHots || []).find((x) => x.id === this.focus);
+    if (!h || h.rowIndex == null) return;
+    const rowH = this.modalLayout.rowH;
+    const paneH = this.modal.pane.h;
+    const top = h.rowIndex * rowH;
+    const bottom = top + rowH;
+    if (top < this.modal.scroll) this.modal.scroll = top;
+    else if (bottom > this.modal.scroll + paneH) {
+      this.modal.scroll = Math.min(this.modal.maxScroll, bottom - paneH);
+    }
+    this.build();
+  }
+
+  handleKey(e) {
+    const code = e.code;
+    if (code === 'Escape') {
+      if (!this.modal) return null;
+      if (this.modal.detail) {
+        this.modal.detail = null;
+        this.modal.confirmReset = false;
+        this.focus = null;
+        this.build();
+        return 'handled';
+      }
+      if (this.modal.tab === 'help') this.markHelpSeen();
+      this.modal = null;
+      this.focus = null;
+      return 'handled';
+    }
+    const list = this.activeHots();
+    if (!list.length) return null;
+    if (code === 'Tab' || code === 'ArrowRight' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowUp') {
+      const dir = code === 'ArrowLeft' || code === 'ArrowUp' || (code === 'Tab' && e.shiftKey) ? -1 : 1;
+      this.moveFocus(dir);
+      return 'handled';
+    }
+    if (code === 'Enter' || code === 'NumpadEnter' || code === 'Space') {
+      const hit = list.find((h) => h.id === this.focus);
+      // With nothing focused yet, move the focus ring first. A second press
+      // confirms. This stops Space from closing Help or starting a run by accident.
+      if (!hit) {
+        this.moveFocus(1);
+        return 'handled';
+      }
+      const action = this.fire(hit);
+      return action === 'start' ? 'start' : 'handled';
+    }
+    return null;
   }
 
   // -------------------------------------------------------------------------
@@ -346,13 +512,16 @@ export class Hub {
       m.drag = { y, scroll: m.scroll, moved: 0, active: true };
       const hit = this.modalHots.find((h) => this.inHit(h, x, y));
       if (hit) this.pressed = hit;
+      this.focus = hit ? hit.id : null;
       return true;
     }
     const hit = this.hots.find((h) => this.inHit(h, x, y));
     if (hit) {
       this.pressed = hit;
+      this.focus = hit.id;
       return true;
     }
+    this.focus = null;
     return false;
   }
 
@@ -393,9 +562,21 @@ export class Hub {
     return x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h;
   }
 
+  applyAudioFlags() {
+    this.audio.setEnabled({
+      music: this.save.music,
+      sfx: this.save.sfx,
+      musicVol: this.save.musicVol,
+      sfxVol: this.save.sfxVol,
+    });
+  }
+
   fire(hit) {
     this.audio.sfx('ui', { gain: 0.45 });
-    if (hit.action === 'start') return 'start';
+    if (hit.action === 'start') {
+      this.markHelpSeen();
+      return 'start';
+    }
     if (hit.action === 'shop') {
       this.openModal('cores');
       return null;
@@ -404,16 +585,20 @@ export class Hub {
       this.openModal('lore');
       return null;
     }
+    if (hit.action === 'help') {
+      this.openModal('help');
+      return null;
+    }
     if (hit.action === 'sound') {
       this.save.sfx = !this.save.sfx;
       writeSave(this.save);
-      this.audio.setEnabled({ music: this.save.music, sfx: this.save.sfx });
+      this.applyAudioFlags();
       return null;
     }
     if (hit.action === 'music') {
       this.save.music = !this.save.music;
       writeSave(this.save);
-      this.audio.setEnabled({ music: this.save.music, sfx: this.save.sfx });
+      this.applyAudioFlags();
       return null;
     }
     if (hit.action === 'calm') {
@@ -421,8 +606,35 @@ export class Hub {
       writeSave(this.save);
       return null;
     }
+    if (hit.action === 'volume') {
+      const key = hit.target === 'music' ? 'musicVol' : 'sfxVol';
+      const cur = Number.isFinite(Number(this.save[key])) ? Number(this.save[key]) : 1;
+      let idx = VOL_STEPS.findIndex((v) => Math.abs(v - cur) < 0.13);
+      if (idx < 0) idx = Math.round(clamp(cur, 0, 1) * 4);
+      idx = clamp(idx + hit.step, 0, VOL_STEPS.length - 1);
+      this.save[key] = VOL_STEPS[idx];
+      writeSave(this.save);
+      this.applyAudioFlags();
+      if (hit.target === 'sfx' && hit.step > 0) this.audio.sfx('ui', { gain: 0.45 });
+      return null;
+    }
+    if (hit.action === 'reset') {
+      if (!this.modal.confirmReset) {
+        this.modal.confirmReset = true;
+        this.toastMsg('Tap again to erase all progress.');
+      } else {
+        resetProgress(this.save);
+        this.modal.confirmReset = false;
+        this.focus = 'reset';
+        this.toastMsg('Progress reset. The lake is clean.');
+        this.build();
+      }
+      return null;
+    }
     if (hit.action === 'close') {
+      if (this.modal.tab === 'help') this.markHelpSeen();
       this.modal = null;
+      this.focus = null;
       return null;
     }
     if (hit.action === 'tab') {
@@ -430,12 +642,16 @@ export class Hub {
         this.modal.tab = hit.tab;
         this.modal.scroll = 0;
         this.modal.detail = null;
+        this.modal.confirmReset = false;
+        this.focus = null;
         this.build();
       }
       return null;
     }
     if (hit.action === 'back') {
       this.modal.detail = null;
+      this.modal.confirmReset = false;
+      this.focus = null;
       this.build();
       return null;
     }
@@ -446,8 +662,10 @@ export class Hub {
     return null;
   }
 
-  openModal(tab) {
-    this.modal = { tab, scroll: 0, detail: null, drag: null };
+  openModal(tab, markSeen) {
+    this.modal = { tab, scroll: 0, detail: null, drag: null, confirmReset: false };
+    this.focus = null;
+    if (markSeen) this.markHelpSeen();
     this.build();
   }
 
@@ -481,6 +699,7 @@ export class Hub {
       equipBrush(this.save, row.id);
       this.audio.sfx('ui');
     } else if (row.kind === 'page') {
+      if (row.locked) return this.toastMsg('Clear this blot to unlock its page.');
       if (!row.owned) {
         const res = buyPage(this.save, row.id);
         if (res === 'poor') return this.toastMsg('Not enough ink.');
@@ -737,15 +956,15 @@ export class Hub {
 
   drawHome(ctx) {
     const app = this.app;
-    const S = app.S;
-    const { paper, content, button, titleSize } = this.layout;
+    const { paper, content, button, titleSize, compact } = this.layout;
+    const S = compact ? app.S * Math.min(1, app.H / 390) : app.S;
     const ink = INK;
     const appear = this.app.calm ? 1 : easeOutCubic(clamp(this.enterT / 0.7, 0, 1));
 
     ctx.save();
     ctx.globalAlpha = appear;
 
-    const eyebrowY = content.y + content.h * 0.12;
+    const eyebrowY = compact ? paper.y + 26 * S : content.y + content.h * 0.12;
     ctx.globalAlpha = appear * 0.5;
     drawText(ctx, 'THE LAKE KEEPS WHAT YOU THROW', content.x + content.w / 2, eyebrowY, {
       size: 8 * S,
@@ -758,7 +977,7 @@ export class Hub {
     ctx.globalAlpha = appear;
 
     // title
-    const titleY = eyebrowY + titleSize * 1.22;
+    const titleY = compact ? paper.y + 72 * S : eyebrowY + titleSize * 1.22;
     drawText(ctx, 'Ripple Rogue', content.x + content.w / 2, titleY, {
       size: titleSize,
       weight: 700,
@@ -781,10 +1000,10 @@ export class Hub {
     ctx.stroke();
 
     const haiku = ['one stone, seven skies', 'the lake remembers each fall', 'ink stays on the paper'];
-    const hay = ruleY + 30 * S;
+    const hay = compact ? ruleY + 22 * S : ruleY + 30 * S;
     haiku.forEach((line, i) => {
-      drawText(ctx, line, content.x + content.w / 2, hay + i * 17 * S, {
-        size: Math.min(12 * S, content.w * 0.033),
+      drawText(ctx, line, content.x + content.w / 2, hay + i * (compact ? 14 : 17) * S, {
+        size: Math.min((compact ? 11 : 12) * S, content.w * 0.033),
         weight: 500,
         color: 'rgba(23, 26, 32, 0.66)',
         align: 'center',
@@ -795,13 +1014,13 @@ export class Hub {
     // a quiet sumi-e vignette in the breathing room
     const gapTop = hay + 58 * S;
     const gapBottom = button.y - 16 * S;
-    if (gapBottom - gapTop > 54 * S) {
+    if (!compact && gapBottom - gapTop > 54 * S) {
       this.drawVignette(ctx, content.x + content.w * 0.5, (gapTop + gapBottom) / 2, Math.min(gapBottom - gapTop, content.w * 0.5), appear);
     }
 
     // start button: a wet ink stroke
     const pressed = this.pressed && this.pressed.id === 'start';
-    const hovered = this.hover === 'start';
+    const hovered = this.hover === 'start' || this.focus === 'start';
     ctx.save();
     const sc = pressed ? 0.982 : hovered ? 1.006 : 1;
     ctx.translate(button.x + button.w / 2, button.y + button.h / 2);
@@ -827,6 +1046,13 @@ export class Hub {
     ctx.beginPath();
     ctx.arc(button.x + button.w - 20 * S, button.y + button.h / 2, 3.6 * S, 0, TAU);
     ctx.fill();
+    if (this.focus === 'start') {
+      ctx.globalAlpha = appear;
+      ctx.strokeStyle = 'rgba(199, 75, 44, 0.95)';
+      ctx.lineWidth = 2 * S;
+      roundRect(ctx, button.x - 15 * S, button.y - 4 * S, button.w + 30 * S, button.h + 8 * S, 6 * S);
+      ctx.stroke();
+    }
     ctx.restore();
 
     drawText(ctx, 'pull back  ·  let go  ·  tap as it kisses the water', content.x + content.w / 2, button.y + button.h + 22 * S, {
@@ -839,7 +1065,7 @@ export class Hub {
     });
 
     // stats
-    const statY = paper.y + paper.h * 0.775;
+    const statY = compact ? paper.y + 258 * S : paper.y + paper.h * 0.775;
     const stats = [
       ['BEST', `${formatInt(this.save.bestKen)} ken`],
       ['INK', `${formatInt(this.save.ink)}`],
@@ -891,8 +1117,15 @@ export class Hub {
     ctx.globalAlpha = appear;
     for (const f of this.layout.foot) {
       const h = f;
-      const active = this.hover === h.id || (this.pressed && this.pressed.id === h.id);
+      const active = this.hover === h.id || this.focus === h.id || (this.pressed && this.pressed.id === h.id);
       ctx.globalAlpha = appear * (active ? 0.95 : 0.62);
+      if (this.focus === h.id) {
+        ctx.strokeStyle = 'rgba(184, 66, 37, 0.75)';
+        ctx.lineWidth = 1.4 * S;
+        roundRect(ctx, h.x - 4 * S, h.y + 1 * S, h.w + 8 * S, h.h - 2 * S, 4 * S);
+        ctx.stroke();
+        ctx.globalAlpha = appear * 0.95;
+      }
       drawText(ctx, h.label, h.x + 4 * S, h.y + h.h * 0.62, {
         size: 10 * S,
         weight: 500,
@@ -902,9 +1135,10 @@ export class Hub {
       if (h.on === undefined) {
         ctx.strokeStyle = 'rgba(23,26,32,0.4)';
         ctx.lineWidth = 1;
+        const ul = h.id === 'shop' ? 44 : h.id === 'bestiary' ? 42 : 56;
         ctx.beginPath();
         ctx.moveTo(h.x + 4 * S, h.y + h.h * 0.74);
-        ctx.lineTo(h.x + 4 * S + (h.id === 'shop' ? 44 : 42) * S, h.y + h.h * 0.74 + 1);
+        ctx.lineTo(h.x + 4 * S + ul * S, h.y + h.h * 0.74 + 1);
         ctx.stroke();
       } else {
         setFont(ctx, 10 * S, 500, 'sans', 0.3 * S);
@@ -918,7 +1152,7 @@ export class Hub {
     ctx.restore();
 
     ctx.globalAlpha = appear * 0.3;
-    drawText(ctx, 'v1.0   ·   no coin, no clock', app.W / 2, paper.y + paper.h + 22 * S, {
+    drawText(ctx, 'v1.0   ·   no coin, no clock', app.W / 2, paper.y + paper.h + (compact ? 13 : 22) * S, {
       size: 8 * S,
       role: 'sans',
       color: '#C6B395',
@@ -999,13 +1233,29 @@ export class Hub {
     }
 
     // header
-    drawText(ctx, 'The Ink Shop', m.sheet.x + 24 * S, m.sheet.y + 38 * S, {
+    const titles = {
+      cores: 'The Ink Shop',
+      brushes: 'The Ink Shop',
+      lore: 'The Bestiary',
+      records: 'Records',
+      help: 'How to Play',
+      options: 'Options',
+    };
+    const subs = {
+      cores: 'no coin, no hurry',
+      brushes: 'no coin, no hurry',
+      lore: 'every blot has a page',
+      records: 'the lake remembers',
+      help: 'one stone, six steps',
+      options: 'sound and save',
+    };
+    drawText(ctx, titles[modal.tab] || 'The Ink Shop', m.sheet.x + 24 * S, m.sheet.y + 38 * S, {
       size: 23 * S,
       weight: 700,
       color: INK,
       tracking: -0.2 * S,
     });
-    drawText(ctx, 'no coin, no hurry', m.sheet.x + 24 * S, m.sheet.y + 52 * S, {
+    drawText(ctx, subs[modal.tab] || 'no coin, no hurry', m.sheet.x + 24 * S, m.sheet.y + 52 * S, {
       size: 8 * S,
       role: 'sans',
       color: 'rgba(23,26,32,0.44)',
@@ -1033,23 +1283,38 @@ export class Hub {
     ctx.moveTo(ch.x + 26 * S, ch.y + 16 * S);
     ctx.lineTo(ch.x + 16 * S, ch.y + 26 * S);
     ctx.stroke();
+    if (this.focus === 'close') {
+      ctx.strokeStyle = 'rgba(184, 66, 37, 0.85)';
+      ctx.lineWidth = 1.6 * S;
+      roundRect(ctx, ch.x + 4 * S, ch.y + 4 * S, ch.w - 8 * S, ch.h - 8 * S, 5 * S);
+      ctx.stroke();
+    }
 
     // tabs
+    const tabLabels = {
+      cores: 'Cores',
+      brushes: 'Brushes',
+      lore: 'Lore',
+      records: 'Records',
+      help: 'Help',
+      options: 'Options',
+    };
     m.tabHots.forEach((t) => {
       const active = modal.tab === t.tab;
-      drawText(ctx, t.tab === 'cores' ? 'Stone cores' : t.tab === 'brushes' ? 'Brush styles' : 'Lore', t.x + 2 * S, t.y + 24 * S, {
-        size: 10.5 * S,
+      const focused = this.focus === t.id;
+      drawText(ctx, tabLabels[t.tab] || t.tab, t.x + 2 * S, t.y + 24 * S, {
+        size: 9.5 * S,
         role: 'sans',
         weight: active ? 600 : 500,
-        color: active ? INK : 'rgba(23,26,32,0.42)',
-        tracking: 1.1 * S,
+        color: active ? INK : focused ? 'rgba(23,26,32,0.8)' : 'rgba(23,26,32,0.42)',
+        tracking: 0.8 * S,
       });
-      if (active) {
-        ctx.strokeStyle = 'rgba(184, 66, 37, 0.8)';
-        ctx.lineWidth = 2 * S;
+      if (active || focused) {
+        ctx.strokeStyle = focused ? 'rgba(184, 66, 37, 0.95)' : 'rgba(184, 66, 37, 0.8)';
+        ctx.lineWidth = (focused ? 2.4 : 2) * S;
         ctx.beginPath();
         ctx.moveTo(t.x + 2 * S, t.y + 32 * S);
-        ctx.lineTo(t.x + t.w - 14 * S, t.y + 32 * S);
+        ctx.lineTo(t.x + t.w - 10 * S, t.y + 32 * S);
         ctx.stroke();
       }
     });
@@ -1060,8 +1325,21 @@ export class Hub {
     ctx.lineTo(m.sheet.x + m.sheet.w - 20 * S, m.tabHots[0].y + 42 * S);
     ctx.stroke();
 
-    // rows
     const pane = m.pane;
+    if (modal.tab === 'help') {
+      this.drawHelp(ctx, m);
+      return;
+    }
+    if (modal.tab === 'records') {
+      this.drawRecords(ctx, m);
+      return;
+    }
+    if (modal.tab === 'options') {
+      this.drawOptions(ctx, m);
+      return;
+    }
+
+    // rows
     ctx.save();
     ctx.beginPath();
     ctx.rect(pane.x, pane.y, pane.w, pane.h);
@@ -1086,15 +1364,383 @@ export class Hub {
     }
   }
 
+  drawHelp(ctx, m) {
+    const S = this.app.S;
+    const pane = m.pane;
+    const twoCol = pane.w > 480 * S;
+    const gap = 20 * S;
+    const colW = twoCol ? (pane.w - gap) / 2 : pane.w;
+    const x0 = pane.x + 4 * S;
+    const clipH = pane.h - 46 * S;
+    const intro = 'Skip one stone as far as you can. The lake is full of ink blots. Each skip can hurt them, and each fall can end the run.';
+    const sections = [
+      [
+        '1  AIM',
+        'Drag back and down from anywhere on the lake, then let go. A longer pull throws farther.',
+      ],
+      [
+        '2  SKIP',
+        'Tap just before the stone reaches the water. The coral ring closes. When the tick sounds, tap. A perfect skip adds speed, buoyancy and a shockwave.',
+      ],
+      [
+        '3  STAY ALIVE',
+        'A normal skip costs one buoyancy. At zero, a normal skip sinks the stone. Too steep or too slow also sinks it.',
+      ],
+      [
+        '4  DRAFT',
+        'Every 30 seconds of flight clears a wave. Pick one of up to three inks. Red hits, blue controls air, gold cleans up skips.',
+      ],
+      [
+        '5  THE DESK',
+        'Spend ink on cores, brushes and bestiary pages. Cores change speed, lift, shockwave and timing. Lift is how high the stone hops.',
+      ],
+      [
+        '6  CONTROLS',
+        'Use a mouse or touch. Keys: Space throws and skips, numbers 1–3 pick ink, Tab moves, Enter confirms, Esc pauses or goes back. Volumes and reset are under Options.',
+      ],
+    ];
+
+    // Fit the guide to short panes (landscape phones) by tightening its type
+    // rhythm until every step fits above the Got it button.
+    const measure = (k) => {
+      const bodySize = 11.5 * S * k;
+      const lineH = 15.5 * S * k;
+      const headSize = 8 * S * k;
+      const gHead = 5 * S * k;
+      const gSec = 9 * S * k;
+      const gIntro = 14 * S * k;
+      const top = 4 * S * k;
+      setFont(ctx, bodySize, 500, 'sans', 0);
+      const introH = wrapLines(ctx, intro, pane.w - 8 * S).length * lineH;
+      const blockH = (body) => {
+        setFont(ctx, bodySize, 500, 'sans', 0);
+        return headSize + gHead + wrapLines(ctx, body, colW).length * lineH;
+      };
+      let height = top + introH + gIntro;
+      if (twoCol) {
+        const half = Math.ceil(sections.length / 2);
+        let maxCol = 0;
+        for (let col = 0; col < 2; col++) {
+          let cy = 0;
+          const end = Math.min(sections.length, (col + 1) * half);
+          for (let i = col * half; i < end; i++) cy += blockH(sections[i][1]) + gSec;
+          maxCol = Math.max(maxCol, cy);
+        }
+        height += maxCol;
+      } else {
+        for (const [, body] of sections) height += blockH(body) + gSec;
+      }
+      return { bodySize, lineH, headSize, gHead, gSec, gIntro, top, height };
+    };
+    let L = measure(1);
+    if (L.height > clipH) {
+      let k = Math.max(0.58, clipH / L.height);
+      L = measure(k);
+      while (L.height > clipH && k > 0.58) {
+        k = Math.max(0.58, k - 0.03);
+        L = measure(k);
+      }
+    }
+    const { bodySize, lineH, headSize, gHead, gSec, gIntro, top } = L;
+    const bodyOpts = { size: bodySize, color: 'rgba(23,26,32,0.64)', role: 'sans', weight: 500 };
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pane.x, pane.y, pane.w, clipH);
+    ctx.clip();
+    let y = pane.y + top;
+    const introH = drawParagraph(ctx, intro, x0, y + bodySize, pane.w - 8 * S, lineH, bodyOpts);
+    y += introH + gIntro;
+
+    if (twoCol) {
+      const half = Math.ceil(sections.length / 2);
+      for (let col = 0; col < 2; col++) {
+        let cy = y;
+        const cx = x0 + col * (colW + gap);
+        const end = Math.min(sections.length, (col + 1) * half);
+        for (let i = col * half; i < end; i++) {
+          const [head, body] = sections[i];
+          drawText(ctx, head, cx, cy + headSize, {
+            size: headSize,
+            role: 'sans',
+            weight: 700,
+            color: '#B84225',
+            tracking: 1.5 * S,
+          });
+          const h = drawParagraph(ctx, body, cx, cy + headSize + gHead + bodySize, colW, lineH, bodyOpts);
+          cy += headSize + gHead + h + gSec;
+        }
+      }
+    } else {
+      for (const [head, body] of sections) {
+        drawText(ctx, head, x0, y + headSize, {
+          size: headSize,
+          role: 'sans',
+          weight: 700,
+          color: '#B84225',
+          tracking: 1.5 * S,
+        });
+        const h = drawParagraph(ctx, body, x0, y + headSize + gHead + bodySize, colW, lineH, bodyOpts);
+        y += headSize + gHead + h + gSec;
+      }
+    }
+    ctx.restore();
+
+    const b = m.helpOk;
+    if (b) {
+      ctx.fillStyle = '#15171D';
+      roundRect(ctx, b.x, b.y, b.w, b.h, 4 * S);
+      ctx.fill();
+      drawText(ctx, 'Got it', b.x + b.w / 2, b.y + b.h * 0.62, {
+        size: 12 * S,
+        weight: 500,
+        color: '#F0E8D6',
+        align: 'center',
+        tracking: 0.4 * S,
+      });
+      if (this.focus === b.id) {
+        ctx.strokeStyle = 'rgba(184, 66, 37, 0.95)';
+        ctx.lineWidth = 2 * S;
+        roundRect(ctx, b.x - 3 * S, b.y - 3 * S, b.w + 6 * S, b.h + 6 * S, 6 * S);
+        ctx.stroke();
+      }
+    }
+  }
+
+  drawRecords(ctx, m) {
+    const S = this.app.S;
+    const pane = m.pane;
+    const save = this.save;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pane.x, pane.y, pane.w, pane.h);
+    ctx.clip();
+    const stats = [
+      ['BEST DISTANCE', `${formatInt(save.bestKen)} ken`],
+      ['BEST WAVE', String(save.bestWave || 0)],
+      ['RUNS', formatInt(save.runs)],
+      ['PERFECT SKIPS', formatInt(save.totalPerfects)],
+      ['BLOTS CLEARED', formatInt(save.totalKills)],
+      ['LEVIATHAN KILLS', formatInt(save.bossKills || 0)],
+    ];
+    const cols = 3;
+    const cellW = pane.w / cols;
+    stats.forEach((st, i) => {
+      const cx = pane.x + 4 * S + (i % cols) * cellW;
+      const ry = pane.y + Math.floor(i / cols) * 40 * S;
+      drawText(ctx, st[0], cx, ry + 12 * S, {
+        size: 7 * S,
+        role: 'sans',
+        weight: 600,
+        tracking: 1.3 * S,
+        color: 'rgba(23,26,32,0.38)',
+      });
+      drawText(ctx, st[1], cx, ry + 30 * S, { size: 15 * S, weight: 700, color: INK, maxWidth: cellW - 8 * S });
+    });
+    let y = pane.y + 86 * S;
+    ctx.strokeStyle = 'rgba(23,26,32,0.12)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pane.x, y);
+    ctx.lineTo(pane.x + pane.w, y);
+    ctx.stroke();
+    drawText(ctx, 'BY BLOT', pane.x + 4 * S, y + 17 * S, {
+      size: 7 * S,
+      role: 'sans',
+      weight: 600,
+      tracking: 1.5 * S,
+      color: 'rgba(23,26,32,0.38)',
+    });
+    const k = save.kills || {};
+    const byBlot = `Drifters ${k.drifter || 0} · Weeds ${k.weed || 0} · Krakens ${k.kraken || 0} · Leapers ${k.leaper || 0} · Splatters ${k.splatter || 0}`;
+    const kh = drawParagraph(ctx, byBlot, pane.x + 4 * S, y + 34 * S, pane.w - 8 * S, 13 * S, {
+      size: 9.5 * S,
+      role: 'sans',
+      color: 'rgba(23,26,32,0.62)',
+    });
+    y += 34 * S + kh + 12 * S;
+    ctx.strokeStyle = 'rgba(23,26,32,0.12)';
+    ctx.beginPath();
+    ctx.moveTo(pane.x, y);
+    ctx.lineTo(pane.x + pane.w, y);
+    ctx.stroke();
+    drawText(ctx, 'RECENT RUNS', pane.x + 4 * S, y + 17 * S, {
+      size: 7 * S,
+      role: 'sans',
+      weight: 600,
+      tracking: 1.5 * S,
+      color: 'rgba(23,26,32,0.38)',
+    });
+    y += 24 * S;
+    const hist = Array.isArray(save.history) ? save.history : [];
+    if (!hist.length) {
+      drawText(ctx, 'No runs yet. The lake is waiting.', pane.x + 4 * S, y + 10 * S, {
+        size: 10 * S,
+        color: 'rgba(23,26,32,0.52)',
+      });
+    } else {
+      hist.slice(0, 5).forEach((h, i) => {
+        const ry = y + i * 19 * S;
+        drawText(ctx, `${formatInt(h.ken)} ken`, pane.x + 4 * S, ry + 10 * S, {
+          size: 10.5 * S,
+          weight: 700,
+          color: INK,
+        });
+        drawText(ctx, `Wave ${h.wave} · ${h.perfects} perfect · ${h.kills} blots`, pane.x + 86 * S, ry + 10 * S, {
+          size: 8.5 * S,
+          role: 'sans',
+          color: 'rgba(23,26,32,0.56)',
+          maxWidth: pane.w - 160 * S,
+        });
+        if (h.at) {
+          const d = new Date(h.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+          drawText(ctx, d, pane.x + pane.w - 4 * S, ry + 10 * S, {
+            size: 8.5 * S,
+            role: 'sans',
+            color: 'rgba(23,26,32,0.4)',
+            align: 'right',
+          });
+        }
+        ctx.strokeStyle = 'rgba(23,26,32,0.08)';
+        ctx.beginPath();
+        ctx.moveTo(pane.x, ry + 17 * S);
+        ctx.lineTo(pane.x + pane.w, ry + 17 * S);
+        ctx.stroke();
+      });
+    }
+    ctx.restore();
+  }
+
+  drawMiniButton(ctx, rect, label, focused, S) {
+    ctx.save();
+    if (focused) {
+      ctx.fillStyle = 'rgba(184, 66, 37, 0.1)';
+      roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 5 * S);
+      ctx.fill();
+    }
+    ctx.strokeStyle = focused ? 'rgba(184, 66, 37, 0.9)' : 'rgba(23,26,32,0.28)';
+    ctx.lineWidth = (focused ? 1.6 : 1) * S;
+    roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 5 * S);
+    ctx.stroke();
+    drawText(ctx, label, rect.x + rect.w / 2, rect.y + rect.h * 0.62, {
+      size: 16 * S,
+      role: 'sans',
+      weight: 600,
+      color: focused ? '#B84225' : INK,
+      align: 'center',
+    });
+    ctx.restore();
+  }
+
+  drawOptions(ctx, m) {
+    const S = this.app.S;
+    const pane = m.pane;
+    const save = this.save;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pane.x, pane.y, pane.w, pane.h);
+    ctx.clip();
+    const rows = [
+      { target: 'music', key: 'musicVol', label: 'Music volume' },
+      { target: 'sfx', key: 'sfxVol', label: 'Sound volume' },
+    ];
+    rows.forEach((r, i) => {
+      const rowY = pane.y + 10 * S + i * 64 * S;
+      const cur = Number.isFinite(Number(save[r.key])) ? clamp(Number(save[r.key]), 0, 1) : 1;
+      const val = Math.round(cur * 100);
+      drawText(ctx, r.label, pane.x + 4 * S, rowY + 16 * S, {
+        size: 12 * S,
+        weight: 600,
+        color: INK,
+      });
+      const minusX = pane.x + pane.w - 70 * S;
+      drawText(ctx, `${val}%`, minusX - 8 * S, rowY + 16 * S, {
+        size: 10 * S,
+        role: 'sans',
+        weight: 600,
+        color: 'rgba(23,26,32,0.6)',
+        align: 'right',
+      });
+      const trackW = Math.max(40 * S, pane.w - 132 * S);
+      const trackY = rowY + 26 * S;
+      ctx.fillStyle = 'rgba(21,23,29,0.14)';
+      roundRect(ctx, pane.x + 4 * S, trackY, trackW, 3.5 * S, 1.75 * S);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(184, 66, 37, 0.82)';
+      roundRect(ctx, pane.x + 4 * S, trackY, Math.max(2 * S, trackW * cur), 3.5 * S, 1.75 * S);
+      ctx.fill();
+      const btn = 32 * S;
+      this.drawMiniButton(ctx, { x: minusX, y: rowY, w: btn, h: btn }, '−', this.focus === r.target + '-down', S);
+      this.drawMiniButton(ctx, { x: pane.x + pane.w - 34 * S, y: rowY, w: btn, h: btn }, '+', this.focus === r.target + '-up', S);
+    });
+
+    const sepY = pane.y + 154 * S;
+    ctx.strokeStyle = 'rgba(23,26,32,0.12)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pane.x, sepY);
+    ctx.lineTo(pane.x + pane.w, sepY);
+    ctx.stroke();
+    drawText(ctx, 'RESET PROGRESS', pane.x + 4 * S, sepY + 20 * S, {
+      size: 7 * S,
+      role: 'sans',
+      weight: 600,
+      tracking: 1.5 * S,
+      color: 'rgba(23,26,32,0.38)',
+    });
+    drawParagraph(
+      ctx,
+      'Erase ink, unlocks and records. Sound and calm settings stay.',
+      pane.x + 4 * S,
+      sepY + 38 * S,
+      pane.w - 8 * S,
+      13 * S,
+      { size: 9.5 * S, role: 'sans', color: 'rgba(23,26,32,0.6)' }
+    );
+    const b = m.resetHot;
+    if (b) {
+      const confirm = !!this.modal.confirmReset;
+      ctx.fillStyle = confirm ? 'rgba(184, 66, 37, 0.1)' : 'rgba(21,23,29,0.05)';
+      roundRect(ctx, b.x, b.y, b.w, b.h, 4 * S);
+      ctx.fill();
+      ctx.strokeStyle = confirm ? 'rgba(184, 66, 37, 0.85)' : 'rgba(23,26,32,0.26)';
+      ctx.lineWidth = 1 * S;
+      roundRect(ctx, b.x, b.y, b.w, b.h, 4 * S);
+      ctx.stroke();
+      drawText(ctx, confirm ? 'Tap again to erase everything' : 'Reset progress', b.x + b.w / 2, b.y + b.h * 0.62, {
+        size: 10 * S,
+        role: 'sans',
+        weight: 600,
+        color: confirm ? '#B84225' : 'rgba(23,26,32,0.74)',
+        align: 'center',
+        maxWidth: b.w - 12 * S,
+      });
+      if (this.focus === b.id) {
+        ctx.strokeStyle = 'rgba(184, 66, 37, 0.95)';
+        ctx.lineWidth = 2 * S;
+        roundRect(ctx, b.x - 3 * S, b.y - 3 * S, b.w + 6 * S, b.h + 6 * S, 6 * S);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
   drawRow(ctx, row, x, y, w, h) {
     const S = this.app.S;
     const bt = this.app.calm ? 0 : this.t;
     const hovered = this.hover === 'row-' + row.kind + '-' + row.id;
     const pressed = this.pressed && this.pressed.id === 'row-' + row.kind + '-' + row.id;
-    if (hovered || pressed) {
+    const focused = this.focus === 'row-' + row.kind + '-' + row.id;
+    if (hovered || pressed || focused) {
       ctx.fillStyle = 'rgba(255, 252, 242, 0.4)';
       roundRect(ctx, x, y, w, h, 4 * S);
       ctx.fill();
+    }
+    if (focused) {
+      ctx.strokeStyle = 'rgba(184, 66, 37, 0.75)';
+      ctx.lineWidth = 1.4 * S;
+      roundRect(ctx, x + 1 * S, y + 1 * S, w - 2 * S, h - 2 * S, 4 * S);
+      ctx.stroke();
     }
     ctx.strokeStyle = 'rgba(23, 26, 32, 0.1)';
     ctx.lineWidth = 1;
@@ -1177,12 +1823,21 @@ export class Hub {
     if (lines < maxLines && line) ctx.fillText(line, textX, ly);
     if (row.stats) {
       ctx.fillStyle = 'rgba(23,26,32,0.34)';
-      ctx.fillText(row.stats, textX, y + h - 4 * S);
+      ctx.fillText(row.stats, textX, y + h - 4 * S, Math.max(80 * S, w - 176 * S));
     }
 
     // action on the right
     const rx = x + w - 20 * S;
-    if (row.owned && row.equipped) {
+    if (row.locked) {
+      drawText(ctx, 'NOT SEEN', rx, y + h / 2 + 3 * S, {
+        size: 8 * S,
+        role: 'sans',
+        weight: 600,
+        color: 'rgba(23,26,32,0.32)',
+        align: 'right',
+        tracking: 1.4 * S,
+      });
+    } else if (row.owned && row.equipped) {
       drawText(ctx, 'IN USE', rx, y + h / 2 + 3 * S, {
         size: 8 * S,
         role: 'sans',
@@ -1241,6 +1896,12 @@ export class Hub {
     });
 
     const back = { x: sheet.x + 20 * S, y: sheet.y + 16 * S, w: 90 * S, h: 42 * S };
+    const focusRing = (r) => {
+      ctx.strokeStyle = 'rgba(184, 66, 37, 0.9)';
+      ctx.lineWidth = 1.6 * S;
+      roundRect(ctx, r.x, r.y, r.w, r.h, 4 * S);
+      ctx.stroke();
+    };
     ctx.strokeStyle = 'rgba(23,26,32,0.55)';
     ctx.lineWidth = 1.5 * S;
     ctx.beginPath();
@@ -1304,6 +1965,8 @@ export class Hub {
     ctx.stroke();
 
     drawSeal(ctx, sheet.x + sheet.w - 46 * S, sheet.y + sheet.h - 46 * S, 26 * S);
+    if (this.focus === 'back') focusRing(back);
+    if (this.focus === 'close' && m.close) focusRing(m.close);
   }
 
   drawCreature(ctx, id, x, y, size) {

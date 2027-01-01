@@ -2,7 +2,7 @@
 
 import { clamp, lerp, rnd, chance, TAU, smoothstep } from './util.js';
 import { offerUpgrades } from './upgrades.js';
-import { coreById, brushById } from './meta.js';
+import { coreById, brushById, writeSave } from './meta.js';
 
 export const BASE_BUOY = 5;
 export const WAVE_SECONDS = 30;
@@ -76,7 +76,7 @@ export class Run {
       shockDamage: 1,
       window: core.mods.window,
       gravity: 1,
-      hopScale: 1,
+      hopScale: core.mods.lift == null ? 1 : core.mods.lift,
       magnet: 1,
       shrapnel: 0,
       seismic: false,
@@ -201,6 +201,10 @@ export class Run {
     this.hintT = 0;
   }
 
+  perfectWindow() {
+    return 0.15 * this.mods.window;
+  }
+
   tap() {
     if (this.state !== 'flight') return;
     // A second tap right after a perfect skip makes a second wave (Double-Skip).
@@ -218,8 +222,7 @@ export class Run {
       return;
     }
     const t = this.timeToWater();
-    const window = 0.15 * this.mods.window;
-    if (t >= 0 && t <= window * 1.05) {
+    if (t >= 0 && t <= this.perfectWindow()) {
       this.pendingPerfect = 0.22;
       this.perfectT = this.t;
     }
@@ -289,7 +292,7 @@ export class Run {
 
     if (!this.boss) this.spawnAhead();
     this.updateEnemies(dt, true);
-    this.updateStoneContacts();
+    this.updateStoneContacts(dt);
     this.updateProjectiles(dt);
     this.updatePickups(dt);
     this.updateFire(dt);
@@ -414,8 +417,10 @@ export class Run {
         pitch: PITCHES[(this.streak - 1) % PITCHES.length],
       });
       this.audio.duck(1);
-      const radius = this.shockRadius(2);
-      this.shockwave(st.x, radius, 2 * this.mods.shockDamage, true, false);
+      // Each link in the chain feeds the next shockwave, up to eight links.
+      const chainBoost = 1 + Math.max(0, Math.min(this.streak - 1, 8)) * 0.07;
+      const radius = this.shockRadius(2 * chainBoost);
+      this.shockwave(st.x, radius, 2 * this.mods.shockDamage * chainBoost, true, false);
       this.ripple(st.x, 0.1, 1.8);
       this.splash(st.x, 1.2, true);
       this.floater(st.x, st.y - 34 * u, this.streak > 1 ? `PERFECT ×${this.streak}` : 'PERFECT', '#E57750', 14 * u);
@@ -628,6 +633,7 @@ export class Run {
   buildResult() {
     const ken = Math.max(0, Math.round((this.stone.x - this.startX) / (KEN * this.u)));
     const ink = Math.round(this.ink + this.perfects * 0.6 + ken / 22);
+    const bankedInk = Math.round(this.ink);
     const stains = [];
     const n = 2 + (Math.random() < 0.6 ? 1 : 0);
     for (let i = 0; i < n; i++) {
@@ -642,6 +648,7 @@ export class Run {
     this.result = {
       ken,
       ink,
+      bankedInk,
       perfects: this.perfects,
       bestStreak: this.bestStreak,
       kills: this.kills,
@@ -654,6 +661,16 @@ export class Run {
       stains,
     };
     this.stains = stains;
+  }
+
+  // Ink from kills and pickups is written to the save at once, so closing
+  // the tab mid-run never loses what the player has gathered.
+  earnInk(amount) {
+    const n = Math.max(0, Math.round(amount || 0));
+    if (!n) return;
+    this.ink += n;
+    this.save.ink = (Number(this.save.ink) || 0) + n;
+    writeSave(this.save);
   }
 
   // -------------------------------------------------------------------------
@@ -881,7 +898,7 @@ export class Run {
     });
   }
 
-  updateStoneContacts() {
+  updateStoneContacts(dt) {
     const st = this.stone;
     const u = this.u;
     const WL = this.app.WL;
@@ -889,6 +906,14 @@ export class Run {
 
     for (const e of this.enemies) {
       if (e.dead) continue;
+      if (e.bleed > 0) {
+        e.bleed -= dt;
+        e.hp -= 1.0 * dt;
+        if (e.hp <= 0) {
+          this.killEnemy(e, 'bleed', e.x);
+          continue;
+        }
+      }
       if (e.type === 'weed') {
         if (e.up < 0.35) continue;
         const top = WL - e.height * e.up;
@@ -933,7 +958,6 @@ export class Run {
           this.audio.duck(0.5);
           this.lastSkipAt = this.t;
           this.floater(e.x, e.y - 22 * u, '+LIFT', '#B6D9C8', 11 * u);
-          if (this.mods.thorned) e.bleed = 1;
         } else if (e.type === 'kraken') {
           if (st.vy > 0) {
             this.damageEnemy(e, 4, 'kraken', e.x);
@@ -953,11 +977,6 @@ export class Run {
         }
       }
 
-      if (e.bleed > 0) {
-        e.bleed -= 1 / 60;
-        e.hp -= 0.6 / 60;
-        if (e.hp <= 0) this.killEnemy(e, 'bleed');
-      }
     }
   }
 
@@ -1103,7 +1122,7 @@ export class Run {
       }
       if (d < 34 * u) {
         p.taken = true;
-        this.ink += 2;
+        this.earnInk(2);
         this.audio.sfx('pickup', { gain: 0.5, pitch: rnd(0.94, 1.1) });
         this.burst(p.x, p.y, 8, 'star', 0.8);
         this.floater(p.x, p.y - 14 * u, '+2', '#E6C77C', 11 * u);
@@ -1180,9 +1199,14 @@ export class Run {
     e.hit = 0.2;
     if (e.hp <= 0) {
       this.killEnemy(e, source, atX);
-    } else if (dmg >= 0.5) {
-      this.audio.sfx('splat', { gain: 0.22 });
-      this.burst(e.x, e.y, 4, 'ink', 0.55);
+    } else {
+      if (this.mods.thorned && source !== 'bleed' && source !== 'fire') {
+        e.bleed = Math.max(e.bleed || 0, 3);
+      }
+      if (dmg >= 0.5) {
+        this.audio.sfx('splat', { gain: 0.22 });
+        this.burst(e.x, e.y, 4, 'ink', 0.55);
+      }
     }
   }
 
@@ -1193,7 +1217,7 @@ export class Run {
     e.deadBy = source || 'hit';
     this.kills++;
     this.killsByType[e.type] = (this.killsByType[e.type] || 0) + 1;
-    this.ink += INK_REWARD[e.type] || 1;
+    this.earnInk(INK_REWARD[e.type] || 1);
     if (this.mods.absorb) {
       this.absorbCount++;
       if (this.absorbCount % this.mods.absorb === 0) {
@@ -1323,7 +1347,7 @@ export class Run {
     b.hp = 0;
     this.bossCount++;
     this.spawnCursor = Math.max(this.spawnCursor, this.stone.x + this.app.W * 0.8);
-    this.ink += INK_REWARD.boss;
+    this.earnInk(INK_REWARD.boss);
     this.cameraSplat(6, 1);
     this.shake = 20 * u;
     this.flash = 0.55;
@@ -1495,14 +1519,17 @@ export class Run {
 
   updatePerfectCue() {
     const t = this.timeToWater();
-    const window = 0.15 * this.mods.window;
-    if (t > 0 && t <= window + 0.02) {
+    const window = this.perfectWindow();
+    if (t < 0) {
+      this.windowOpen = false;
+      this.tickPlayed = false;
+    } else if (t > 0 && t <= window) {
       this.windowOpen = true;
       if (!this.tickPlayed) {
         this.tickPlayed = true;
         this.audio.sfx('tick', { gain: 0.35 });
       }
-    } else if (t > window + 0.02) {
+    } else {
       this.windowOpen = false;
       this.tickPlayed = false;
     }

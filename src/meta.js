@@ -9,15 +9,15 @@ export const CORES = [
     cost: 0,
     blurb: 'What the lake gave you. Balanced in every way.',
     stats: 'Even speed, lift and shockwave',
-    mods: { speed: 1, shock: 1, window: 1, buoy: 0, fire: false },
+    mods: { speed: 1, shock: 1, window: 1, buoy: 0, lift: 1, fire: false },
   },
   {
     id: 'jade',
     name: 'Jade Core',
     cost: 140,
     blurb: 'Cut from a shrine step. Heavy, slow, undeniable.',
-    stats: '+35% shockwave  ·  −12% launch speed',
-    mods: { speed: 0.88, shock: 1.35, window: 1, buoy: 0, fire: false },
+    stats: '+35% shockwave · −10% lift · −12% speed',
+    mods: { speed: 0.88, shock: 1.35, window: 1, buoy: 0, lift: 0.9, fire: false },
   },
   {
     id: 'ember',
@@ -25,15 +25,15 @@ export const CORES = [
     cost: 260,
     blurb: 'A coal that never cooled. It remembers fire.',
     stats: 'Starts with Volcanic Glass  ·  −1 buoyancy',
-    mods: { speed: 1, shock: 1, window: 1, buoy: -1, fire: true },
+    mods: { speed: 1, shock: 1, window: 1, buoy: -1, lift: 1, fire: true },
   },
   {
     id: 'moon',
     name: 'Moon Core',
     cost: 420,
     blurb: 'Pale as a fingernail. Forgiving, but quiet.',
-    stats: '+20% perfect window  ·  −20% shockwave',
-    mods: { speed: 1, shock: 0.8, window: 1.2, buoy: 0, fire: false },
+    stats: '+20% window · +10% lift · −20% shock',
+    mods: { speed: 1, shock: 0.8, window: 1.2, buoy: 0, lift: 1.1, fire: false },
   },
 ];
 
@@ -144,6 +144,8 @@ export function defaultSave() {
     totalPerfects: 0,
     totalKills: 0,
     kills: {},
+    bossKills: 0,
+    history: [],
     cores: ['river'],
     core: 'river',
     brushes: ['ink'],
@@ -152,6 +154,8 @@ export function defaultSave() {
     stains: [],
     music: true,
     sfx: true,
+    musicVol: 1,
+    sfxVol: 1,
     calm: systemReducedMotion(),
     seenTutorial: false,
     bestWave: 0,
@@ -175,7 +179,26 @@ export function loadSave() {
     save.runs = Math.max(0, Number(save.runs) || 0);
     save.totalPerfects = Math.max(0, Number(save.totalPerfects) || 0);
     save.totalKills = Math.max(0, Number(save.totalKills) || 0);
+    save.bestWave = Math.max(0, Number(save.bestWave) || 0);
+    save.bossKills = Math.max(0, Number(save.bossKills) || 0);
     save.kills = save.kills && typeof save.kills === 'object' ? save.kills : {};
+    save.history = Array.isArray(save.history)
+      ? save.history
+          .filter((h) => h && typeof h === 'object')
+          .map((h) => ({
+            ken: Math.max(0, Math.round(Number(h.ken) || 0)),
+            wave: Math.max(1, Math.round(Number(h.wave) || 1)),
+            perfects: Math.max(0, Math.round(Number(h.perfects) || 0)),
+            kills: Math.max(0, Math.round(Number(h.kills) || 0)),
+            ink: Math.max(0, Math.round(Number(h.ink) || 0)),
+            at: Number(h.at) || 0,
+          }))
+          .slice(0, 8)
+      : [];
+    save.musicVol = Math.max(0, Math.min(1, Number.isFinite(Number(save.musicVol)) ? Number(save.musicVol) : 1));
+    save.sfxVol = Math.max(0, Math.min(1, Number.isFinite(Number(save.sfxVol)) ? Number(save.sfxVol) : 1));
+    if (typeof save.music !== 'boolean') save.music = true;
+    if (typeof save.sfx !== 'boolean') save.sfx = true;
     save.cores = sanitizeArray(save.cores, ['river']).filter((id) => CORES.some((c) => c.id === id));
     if (!save.cores.includes('river')) save.cores.unshift('river');
     save.brushes = sanitizeArray(save.brushes, ['ink']).filter((id) => BRUSHES.some((b) => b.id === id));
@@ -275,12 +298,17 @@ export function addStains(save, stains) {
 }
 
 export function recordRun(save, result) {
-  const ink = Math.max(0, Math.round(result.ink || 0));
+  const totalInk = Math.max(0, Math.round(result.ink || 0));
+  // Enemy and pickup ink is already written to the save during the run, so
+  // only the end-of-run bonus is added here.
+  const bankedInk = Math.max(0, Math.round(result.bankedInk || 0));
+  const ink = Math.max(0, totalInk - bankedInk);
   save.ink += ink;
   save.runs += 1;
   save.totalPerfects += result.perfects || 0;
   save.totalKills += result.kills || 0;
   save.bestWave = Math.max(save.bestWave || 0, result.wave || 1);
+  save.bossKills = (save.bossKills || 0) + (result.bossKills || 0);
   const newBest = (result.ken || 0) > save.bestKen;
   if (newBest) save.bestKen = result.ken || 0;
   if (result.killsByType) {
@@ -288,7 +316,33 @@ export function recordRun(save, result) {
       save.kills[k] = (save.kills[k] || 0) + v;
     }
   }
+  if (!Array.isArray(save.history)) save.history = [];
+  save.history.unshift({
+    ken: Math.max(0, Math.round(result.ken || 0)),
+    wave: Math.max(1, Math.round(result.wave || 1)),
+    perfects: Math.max(0, Math.round(result.perfects || 0)),
+    kills: Math.max(0, Math.round(result.kills || 0)),
+    ink: totalInk,
+    at: Date.now(),
+  });
+  if (save.history.length > 8) save.history.length = 8;
   if (result.stains && result.stains.length) addStains(save, result.stains);
   writeSave(save);
   return { ink, newBest };
+}
+
+// Wipe progress but keep the player's audio and calm settings.
+export function resetProgress(save) {
+  const base = defaultSave();
+  const keep = {
+    music: save.music !== false,
+    sfx: save.sfx !== false,
+    musicVol: save.musicVol,
+    sfxVol: save.sfxVol,
+    calm: !!save.calm,
+    seenTutorial: !!save.seenTutorial,
+  };
+  for (const key of Object.keys(save)) delete save[key];
+  Object.assign(save, base, keep);
+  writeSave(save);
 }

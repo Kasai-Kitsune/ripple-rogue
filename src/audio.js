@@ -197,6 +197,8 @@ export class AudioEngine {
     this._ready = false;
     this._musicOn = true;
     this._sfxOn = true;
+    this._musicVol = 1;
+    this._sfxVol = 1;
     this._scene = 'none';
 
     this.master = null;
@@ -393,8 +395,22 @@ export class AudioEngine {
     if (!flags) return;
     if (typeof flags.music === 'boolean') this._musicOn = flags.music;
     if (typeof flags.sfx === 'boolean') this._sfxOn = flags.sfx;
+    if (typeof flags.musicVol === 'number' && Number.isFinite(flags.musicVol)) {
+      this._musicVol = clamp(flags.musicVol, 0, 1);
+    }
+    if (typeof flags.sfxVol === 'number' && Number.isFinite(flags.sfxVol)) {
+      this._sfxVol = clamp(flags.sfxVol, 0, 1);
+    }
     if (!this._ready) return;
     this._applyMusicLevel(false);
+    if (this.sfxGain) {
+      const target = 0.72 * this._sfxVol;
+      try {
+        this.sfxGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.03);
+      } catch (e) {
+        this.sfxGain.gain.value = target;
+      }
+    }
     if (this._musicOn && this._scene !== 'none') {
       this._nextStepTime = Math.max(this._nextStepTime, this.ctx.currentTime + 0.06);
     }
@@ -403,7 +419,8 @@ export class AudioEngine {
   _applyMusicLevel(instant) {
     if (!this._ready) return;
     const t = this.ctx.currentTime;
-    const target = this._musicOn ? SCENE_GAIN[this._scene] || MIN_GAIN : MIN_GAIN;
+    const base = SCENE_GAIN[this._scene] || MIN_GAIN;
+    const target = this._musicOn ? Math.max(MIN_GAIN, base * this._musicVol) : MIN_GAIN;
     const mg = this.musicGain.gain;
     try {
       mg.cancelScheduledValues(t);
@@ -414,7 +431,7 @@ export class AudioEngine {
     else mg.setTargetAtTime(target, t, 0.35);
 
     if (this._drone) {
-      const droneTarget = !this._musicOn
+      const droneBase = !this._musicOn
         ? MIN_GAIN
         : this._scene === 'hub'
           ? 0.1
@@ -423,6 +440,7 @@ export class AudioEngine {
             : this._scene === 'boss'
               ? 0.155
               : MIN_GAIN;
+      const droneTarget = Math.max(MIN_GAIN, droneBase * this._musicVol);
       this._drone.level.gain.setTargetAtTime(droneTarget, t, 0.5);
       const fifth = this._scene === 'boss' ? 116.54 : 110;
       this._drone.oscs[1].frequency.setTargetAtTime(fifth, t, 0.8);
@@ -548,7 +566,7 @@ export class AudioEngine {
   // ----- sfx -------------------------------------------------------------
 
   sfx(name, opts) {
-    if (!this._ready || !this._sfxOn || !this.ctx) return;
+    if (!this._ready || !this._sfxOn || this._sfxVol <= 0.001 || !this.ctx) return;
     if (this.ctx.state === 'closed') return;
     if (this._voices > MAX_VOICES) return;
     const o = opts || {};
